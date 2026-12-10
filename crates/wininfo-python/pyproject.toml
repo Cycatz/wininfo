@@ -1,0 +1,26 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "wininfo"
+description = "Which window is active, on any desktop: Linux, the BSDs, macOS, and Windows"
+readme = "README.org"
+license = "MIT"
+requires-python = ">=3.9"
+dynamic = ["version"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: POSIX :: BSD",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+]
+
+[project.urls]
+Repository = "https://github.com/Cycatz/wininfo"
+
+[tool.maturin]
+python-source = "python"
+module-name = "wininfo._wininfo"
+features = ["pyo3/extension-module"]

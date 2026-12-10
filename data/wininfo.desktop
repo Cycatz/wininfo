@@ -1,0 +1,12 @@
+# KWin lists windows only for programs whose .desktop file asks for it.
+# Install this (with Exec pointing at the installed wininfo binary) to
+# ~/.local/share/applications/ or /usr/share/applications/, then run
+# kbuildsycoca6. Programs that embed libwininfo need the same line in
+# their own .desktop file, or must use a connection that already has it
+# (wininfo_attach_wayland), as input methods like fcitx5 do.
+[Desktop Entry]
+Type=Application
+Name=wininfo
+Exec=/usr/bin/wininfo
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

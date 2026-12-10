@@ -1,0 +1,15 @@
+[package]
+name = "wininfo-capi"
+description = "C API for wininfo: libwininfo.so, libwininfo.a, and wininfo.h"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "wininfo"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+libc = "0.2.191"
+wininfo-core = { package = "wininfo", version = "0.2.0", path = "../wininfo" }

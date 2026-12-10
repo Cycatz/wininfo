@@ -1,0 +1,8 @@
+build/
+compile_commands.json
+__pycache__/
+target/
+*.whl
+*.node
+node_modules/
+.public/

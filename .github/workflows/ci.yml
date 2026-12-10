@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # Each desktop runs headless in a Fedora container: tests/session_test.py
+  # starts it, opens a window with a known title and app id, and checks
+  # what wininfo reports.
+  desktops:
+    name: ${{ matrix.desktop }}
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - desktop: kde
+            packages: kwin-wayland kf6-kservice foot libcap
+          - desktop: sway
+            packages: sway foot libcap
+          - desktop: labwc
+            packages: labwc foot
+          - desktop: gnome
+            packages: gnome-shell foot git glib2
+          - desktop: x11
+            packages: xorg-x11-server-Xvfb openbox xterm xdpyinfo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust and the desktop
+        run: >
+          dnf install -y --setopt=install_weak_deps=False
+          cargo rust gcc wayland-devel python3 python3-pip dbus-daemon dejavu-sans-mono-fonts
+          ${{ matrix.packages }}
+
+      - name: Build
+        run: |
+          cargo build --release --locked
+          python3 -m venv /tmp/py
+          /tmp/py/bin/pip install ./crates/wininfo-python
+
+      # Fedora's sway and kwin_wayland binaries carry a file capability (to
+      # raise their priority), which containers refuse to execute. Not
+      # needed headless.
+      - name: Drop the compositor's file capability
+        if: matrix.desktop == 'sway' || matrix.desktop == 'kde'
+        run: setcap -r "$(command -v ${{ matrix.desktop == 'kde' && 'kwin_wayland' || 'sway' }})"
+
+      # GNOME Shell needs a system bus, and the extension that offers the
+      # focused window over D-Bus. Installing systemd leaves
+      # /run/systemd/seats behind; GNOME Shell takes it as a sign that
+      # logind runs, calls it, and crashes when it does not answer.
+      - name: Prepare GNOME
+        if: matrix.desktop == 'gnome'
+        run: |
+          rm -rf /run/systemd/seats
+          mkdir -p /run/dbus && dbus-daemon --system --fork
+          dir=~/.local/share/gnome-shell/extensions/focused-window-dbus@flexagoon.com
+          git clone --depth 1 https://github.com/flexagoon/focused-window-dbus "$dir"
+
+      - name: Test
+        run: >
+          dbus-run-session -- python3 tests/session_test.py ${{ matrix.desktop }}
+          --wininfo target/release/wininfo --python /tmp/py/bin/python
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: python3 tests/capi_test.py
+      - run: cargo build --locked -p wininfo-node && node tests/node_test.js
+
+  # GitHub's Windows and macOS machines have a desktop session: open a
+  # Tk window and check that wininfo sees it.
+  native:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cargo test --locked
+      # Build only the CLI here. On macOS, a plain cargo build cannot link
+      # the Python module (it expects Python's symbols at load time); pip
+      # builds that module with maturin, which passes the right flags.
+      - run: cargo build --release --locked -p wininfo-cli
+      - run: pip install ./crates/wininfo-python
+      - run: python tests/native_test.py --wininfo target/release/wininfo
+
+  # No BSD runners on GitHub: build and unit-test each BSD in a virtual
+  # machine (QEMU on the Linux runner). No desktop runs there, so this
+  # checks the build and the process code, not the window backends.
+  bsd:
+    name: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: freebsd
+            prepare: pkg install -y rust wayland pkgconf
+          - os: openbsd
+            prepare: pkg_add rust wayland
+          - os: netbsd
+            prepare: /usr/sbin/pkg_add rust wayland pkgconf
+          - os: dragonflybsd
+            prepare: pkg install -y rust wayland pkgconf
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: ${{ matrix.prepare }}
+          run: cargo test --locked
+      - if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with:
+          usesh: true
+          prepare: ${{ matrix.prepare }}
+          run: cargo test --locked
+      - if: matrix.os == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with:
+          usesh: true
+          prepare: ${{ matrix.prepare }}
+          # pkgsrc puts libwayland-client in /usr/pkg/lib, which the
+          # runtime linker does not search on its own.
+          run: LD_LIBRARY_PATH=/usr/pkg/lib cargo test --locked
+      - if: matrix.os == 'dragonflybsd'
+        uses: vmactions/dragonflybsd-vm@v1
+        with:
+          usesh: true
+          prepare: ${{ matrix.prepare }}
+          run: cargo test --locked

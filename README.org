@@ -1,0 +1,198 @@
+#+title: wininfo
+
+wininfo is a cross-platform library and CLI for querying the active
+window and its foreground process on Linux (Wayland and X11), the BSDs,
+macOS, and Windows.
+
+wininfo queries the active window's title, app ID, and PID, enumerates
+open windows, and subscribes to focus and title change events. Given a
+window's PID, it also resolves the foreground process (such as the
+active child inside a terminal emulator), its command line, and its
+current working directory.
+
+wininfo is available as a CLI, a Rust crate, a C library
+(=libwininfo=), a Python module, and a JavaScript addon for Node.js and
+Bun.
+
+#+begin_src sh
+$ wininfo -f '{app_id}: {title} [{program} in {cwd}]'
+kitty: ~/src/wininfo [nvim in /home/me/src/wininfo]
+#+end_src
+
+* Backends
+
+| Desktop                                     | Interface                                              | Title     | App ID          | PID |
+|---------------------------------------------+--------------------------------------------------------+-----------+-----------------+-----|
+| KDE Plasma (Wayland)                        | =org_kde_plasma_window_management=                     | yes       | yes             | yes |
+| Sway, Hyprland, niri, labwc, Wayfire, river | =zwlr_foreign_toplevel_manager_v1=                     | yes       | yes             | no  |
+| GNOME (Wayland)                             | Shell extension (see Desktop notes)                    | yes       | yes (WM class)  | yes |
+| X11                                         | EWMH: =_NET_ACTIVE_WINDOW=, =_NET_WM_NAME=, =WM_CLASS= | yes       | yes (WM class)  | yes |
+| macOS                                       | =NSWorkspace=, =CGWindowListCopyWindowInfo=            | see notes | yes (bundle ID) | yes |
+| Windows                                     | =GetForegroundWindow=, =EnumWindows=                   | yes       | yes (program)   | yes |
+
+For foreground processes, wininfo reads =/proc= on Linux, =sysctl= on
+the BSDs, =libproc= on macOS, and the process list on Windows.
+
+* Command
+
+#+begin_example
+wininfo [command] [options]
+
+commands:
+  active        the active window (the default)
+  list          every window, the active one marked
+  watch         the active window now, then each time it changes
+  proc PID      the program in front for a pid
+
+options:
+  -f, --format FORMAT   print FORMAT instead of JSON, one line each.
+                        Fields: {title} {app_id} {pid} {backend}
+                        {active} {program} {command} {cwd}
+  -b, --backend LIST    use only these backends: kde, wlr, gnome, x11,
+                        macos, windows
+  -n, --no-foreground   skip the program in front (faster)
+  -i, --interval MS     watch: also check every MS milliseconds (2000)
+#+end_example
+
+Without =-f=, wininfo prints one JSON object per line:
+
+#+begin_src json
+{"backend": "kde", "active": true, "title": "Inbox - Gmail - Mozilla Firefox",
+ "app_id": "org.mozilla.firefox", "pid": 7120,
+ "foreground": {"pid": 7120, "name": "firefox", "command": "/usr/lib64/firefox/firefox", "cwd": "/home/me"}}
+#+end_src
+
+Examples:
+
+#+begin_src sh
+wininfo list -n -f '{active} {app_id}: {title}'   # all windows, quickly
+wininfo watch -f '{title}'                        # a line per focus or title change
+wininfo proc "$(pgrep -n kitty)"                  # what runs in the newest kitty
+#+end_src
+
+=watch= wakes on Wayland window events. On GNOME, X11, macOS, and
+Windows, it polls every =--interval= milliseconds.
+
+* Desktop notes
+
+- *KDE*
+  - Requires =X-KDE-Wayland-Interfaces=org_kde_plasma_window_management=
+    in the app's =.desktop= file (see =data/wininfo.desktop=).
+  - Hosts with an existing Wayland connection (such as =fcitx5=) can
+    pass it via =attach_wayland()= or =wininfo_attach_wayland()=.
+- *GNOME*
+  - Requires a GNOME Shell extension:
+    - [[https://github.com/flexagoon/focused-window-dbus][Focused Window D-Bus]] (read-only, tried first)
+    - [[https://github.com/ickyicky/window-calls][Window Calls]] (needed for =list=)
+- *X11*
+  - Disabled under Wayland unless forced with =-b x11=, since X11 only
+    sees XWayland windows there.
+- *macOS*
+  - Window titles require the Screen Recording permission (System
+    Settings, Privacy & Security).
+  - App name, bundle ID, and PID work without it.
+- *Windows*
+  - Resolves the foreground process as the newest child under the
+    window's process, excluding console hosts.
+- *Tabbed terminals*
+  - All tabs share one process, so wininfo picks the most recently
+    started foreground process across tabs.
+
+* Rust
+
+#+begin_src rust
+let mut wi = wininfo::Wininfo::new();
+if let Some(win) = wi.active() {
+    println!("{}: {}", win.app_id, win.title);
+    if let Some(fg) = win.pid.and_then(wininfo::foreground) {
+        println!("in front: {} in {:?}", fg.name, fg.cwd);
+    }
+}
+#+end_src
+
+The crate also exposes =list()=, =watch()=, =with_backends()=, and
+=for_host()= with =attach_wayland()= for hosts that dispatch their own
+Wayland connection.
+
+* Python
+
+#+begin_src python
+import wininfo
+
+win = wininfo.active()
+print(win.app_id, win.title, win.foreground())
+for w in wininfo.Wininfo().watch():   # now, then on each change
+    print(w.title)
+#+end_src
+
+Install with =pip install ./crates/wininfo-python=.
+
+* JavaScript
+
+#+begin_src js
+const wininfo = require("wininfo");
+
+const win = wininfo.active();
+console.log(win.appId, win.title, win.pid && wininfo.foreground(win.pid));
+const watcher = new wininfo.Wininfo().watch((w) => {
+  console.log(w.title);
+});
+#+end_src
+
+Build with =cargo build --release -p wininfo-node= (or =npm run build= in
+=crates/wininfo-node=). The addon works in Node.js and Bun and includes
+TypeScript types.
+
+* C
+
+#+begin_src c
+#include <wininfo.h>
+
+wininfo *wi = wininfo_new();     /* or wininfo_new_with(WININFO_KDE | WININFO_X11) */
+wininfo_window win;
+if (wininfo_active(wi, &win) == 0) {
+    printf("%s: %s (pid %d)\n", win.app_id, win.title, win.pid);
+    wininfo_process fg;
+    if (win.pid && wininfo_foreground(win.pid, &fg) == 0) {
+        printf("in front: %s in %s\n", fg.name, fg.cwd);
+        wininfo_process_clear(&fg);
+    }
+    wininfo_window_clear(&win);
+}
+wininfo_free(wi);
+#+end_src
+
+The C API also exposes =wininfo_list()=, =wininfo_watch()=, and
+=wininfo_new_empty()= with =wininfo_attach_wayland()= and
+=wininfo_dispatch()= for hosts that dispatch their own Wayland
+connection, such as =fcitx5=. See =crates/wininfo-capi/include/wininfo.h=.
+
+* Build
+
+#+begin_src sh
+cargo build --release                              # target/release/wininfo
+python3 tools/install_capi.py --prefix ~/.local    # libwininfo.so, .a, wininfo.h, wininfo.pc
+#+end_src
+
+On Linux and the BSDs, building requires =libwayland-client= (via
+=pkg-config=). D-Bus and X11 have no C dependencies: both are
+implemented in Rust.
+
+* Tests
+
+- =cargo test=: unit tests on any system.
+- =tests/session_test.py DESKTOP=: starts a headless KDE, Sway, labwc,
+  GNOME, or X11 session, opens a window, and checks what wininfo
+  reports.
+- =tests/native_test.py=: runs the same check on Windows and macOS.
+- =tests/capi_test.py=: builds a C program against =libwininfo.a=.
+- =tests/node_test.js=: checks the JavaScript addon in Node.js.
+
+CI runs all of these tests, plus unit tests on FreeBSD, OpenBSD, NetBSD,
+and DragonFly in virtual machines.
+
+* License
+
+MIT. The KDE backend uses code generated from
+=plasma-window-management.xml= (through the =wayland-protocols-plasma=
+crate), which is LGPL-2.1-or-later.

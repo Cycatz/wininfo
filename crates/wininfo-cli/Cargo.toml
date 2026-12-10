@@ -1,0 +1,15 @@
+[package]
+name = "wininfo-cli"
+description = "The active window, and the program in front, on any desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "wininfo"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1.0.157"
+wininfo = { version = "0.2.0", path = "../wininfo" }

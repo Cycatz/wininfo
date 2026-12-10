@@ -1,0 +1,19 @@
+[package]
+name = "wininfo-node"
+description = "JavaScript / TypeScript binding for wininfo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", features = ["napi6"] }
+napi-derive = "3"
+wininfo-core = { package = "wininfo", version = "0.2.0", path = "../wininfo" }
+
+[build-dependencies]
+napi-build = "2"

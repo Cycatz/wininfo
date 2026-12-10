@@ -1,0 +1,31 @@
+#+title: wininfo for JavaScript
+
+Which window is active, on any desktop: Linux (KDE, wlroots, GNOME, X11),
+the BSDs, macOS, and Windows. Works in Node.js and Bun.
+
+#+begin_src js
+const wininfo = require("wininfo");
+
+const win = wininfo.active();
+console.log(win.appId, win.title, win.pid);
+if (win.pid != null) {
+  console.log(wininfo.foreground(win.pid)); // in a terminal: the program running in it
+}
+
+const wi = new wininfo.Wininfo();           // keep one for repeated calls
+for (const w of wi.list() ?? []) {
+  console.log(w.active, w.appId, w.title);
+}
+const watcher = wi.watch((w) => {           // a window now, then on each change
+  console.log(w.title);
+});
+// watcher.stop();
+#+end_src
+
+Build from source:
+
+#+begin_src sh
+cargo build --release -p wininfo-node
+#+end_src
+
+See the main README in the repository for each desktop's notes.

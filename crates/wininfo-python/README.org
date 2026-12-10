@@ -1,0 +1,20 @@
+#+title: wininfo for Python
+
+Which window is active, on any desktop: Linux (KDE, wlroots, GNOME, X11),
+the BSDs, macOS, and Windows.
+
+#+begin_src python
+import wininfo
+
+win = wininfo.active()
+print(win.app_id, win.title, win.pid)      # org.mozilla.firefox Inbox - Gmail 7120
+print(win.foreground())                    # in a terminal: the program running in it
+
+wi = wininfo.Wininfo()                     # keep one for repeated calls
+for w in wi.list() or []:
+    print(w.active, w.app_id, w.title)
+for w in wi.watch():                       # a window now, then on each change
+    print(w.title)
+#+end_src
+
+See the main README in the repository for each desktop's notes.

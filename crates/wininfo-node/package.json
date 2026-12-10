@@ -1,0 +1,37 @@
+{
+  "name": "wininfo",
+  "version": "0.2.0",
+  "description": "Which window is active, on any desktop: Linux, the BSDs, macOS, and Windows",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cycatz/wininfo"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.org",
+    "*.node"
+  ],
+  "napi": {
+    "binaryName": "wininfo",
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc",
+      "x86_64-unknown-freebsd"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --platform"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.0.0"
+  }
+}
