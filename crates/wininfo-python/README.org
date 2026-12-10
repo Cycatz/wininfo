@@ -1,7 +1,8 @@
 #+title: wininfo for Python
 
-Which window is active, on any desktop: Linux (KDE, wlroots, GNOME, X11),
-the BSDs, macOS, and Windows.
+wininfo is a cross-platform library for querying the active window and
+its foreground process on Linux (Wayland and X11), the BSDs, macOS, and
+Windows.
 
 #+begin_src python
 import wininfo

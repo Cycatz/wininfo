@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pywininfo"
-description = "Query the active window and foreground process on Linux, the BSDs, macOS, and Windows"
+description = "Cross-platform Python module for querying the active window and foreground process on Linux, the BSDs, macOS, and Windows"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"

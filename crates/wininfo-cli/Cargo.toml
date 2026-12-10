@@ -1,6 +1,6 @@
 [package]
 name = "wininfo-cli"
-description = "The active window, and the program in front, on any desktop"
+description = "Cross-platform CLI for querying the active window and foreground process on Linux, the BSDs, macOS, and Windows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

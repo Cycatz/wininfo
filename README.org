@@ -1,5 +1,8 @@
 #+title: wininfo
 
+[[https://crates.io/crates/wininfo][https://img.shields.io/crates/v/wininfo.svg]]
+[[https://pypi.org/project/pywininfo/][https://img.shields.io/pypi/v/pywininfo.svg]]
+
 wininfo is a cross-platform library and CLI for querying the active
 window and its foreground process on Linux (Wayland and X11), the BSDs,
 macOS, and Windows.
@@ -32,6 +35,17 @@ kitty: ~/src/wininfo [nvim in /home/me/src/wininfo]
 
 For foreground processes, wininfo reads =/proc= on Linux, =sysctl= on
 the BSDs, =libproc= on macOS, and the process list on Windows.
+
+* Install
+
+#+begin_src sh
+cargo install wininfo-cli     # CLI
+cargo add wininfo             # Rust library
+pip install pywininfo         # Python module
+#+end_src
+
+On Linux and the BSDs, building from source requires =libwayland-client=
+(via =pkg-config=). See [[*Build][Build]] for the C library and JavaScript addon.
 
 * Command
 

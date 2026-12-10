@@ -1,7 +1,7 @@
 {
   "name": "wininfo",
   "version": "0.2.0",
-  "description": "Which window is active, on any desktop: Linux, the BSDs, macOS, and Windows",
+  "description": "Cross-platform JavaScript addon for querying the active window and foreground process on Linux, the BSDs, macOS, and Windows",
   "main": "index.js",
   "types": "index.d.ts",
   "license": "MIT",
