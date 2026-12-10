@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import select
 import shutil
 import signal
 import socket
@@ -26,6 +27,7 @@ import time
 from pathlib import Path
 
 TITLE = "wininfo test window"
+SECOND_TITLE = "wininfo second window"
 APP_ID = "wininfo.test"
 X11_CLASS = "WininfoTest"
 GNOME_EXTENSION = "focused-window-dbus@flexagoon.com"
@@ -242,6 +244,54 @@ class Session:
 
         if self.python:
             self.check_python(want)
+
+        # Last: it opens a second window, which takes the focus.
+        if self.desktop == "kde":
+            self.check_kde_fallback(want)
+
+    def check_kde_fallback(self, want: str) -> None:
+        """KWin D-Bus scripting: what a program without the .desktop grant
+        uses. With no Wayland socket and -b kde, wininfo can only use it."""
+        env = {k: v for k, v in self.env.items() if k != "WAYLAND_DISPLAY"}
+        cmd = [str(self.wininfo), "-b", "kde"]
+        out = subprocess.run([*cmd, "-n", "-f", "{backend}|{app_id}|{title}"], env=env,
+                             capture_output=True, text=True, timeout=10)
+        got = out.stdout.strip()
+        if got != want:
+            raise Fail(f"kde fallback active: expected {want!r}, got {got!r} {out.stderr.strip()!r}")
+        print(f"ok   kde fallback: {got}")
+
+        # With a 60 s check interval, only KWin's report can wake watch in time.
+        watch = subprocess.Popen([*cmd, "watch", "-n", "-i", "60000", "-f", "{title}"], env=env,
+                                 stdout=subprocess.PIPE, stderr=self.log, text=True, start_new_session=True)
+        try:
+            first = self.read_line(watch, 10)
+            if first != TITLE:
+                raise Fail(f"kde fallback watch: expected {TITLE!r} first, got {first!r}")
+            opened = time.monotonic()
+            self.spawn("foot", "--app-id", APP_ID, "--title", SECOND_TITLE, "sleep", "600")
+            seen = []
+            while time.monotonic() - opened < 10:
+                line = self.read_line(watch, opened + 10 - time.monotonic())
+                if line is None:
+                    break
+                seen.append(line)
+                if line == SECOND_TITLE:
+                    print(f"ok   kde fallback watch: woke {time.monotonic() - opened:.1f}s after a new window")
+                    return
+            raise Fail(f"kde fallback watch: no line for the new window within 10 s: {seen!r}")
+        finally:
+            watch.terminate()
+            watch.wait(5)
+
+    @staticmethod
+    def read_line(proc: subprocess.Popen, seconds: float) -> str | None:
+        """One line of proc's output, or None after `seconds`."""
+        ready, _, _ = select.select([proc.stdout], [], [], max(seconds, 0))
+        if not ready:
+            return None
+        line = proc.stdout.readline()
+        return line.rstrip("\n") if line else None
 
     def check_python(self, want: str) -> None:
         code = (

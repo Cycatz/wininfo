@@ -227,7 +227,8 @@ fn run_script(bus: &Connection, live: bool) -> Option<String> {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     let path = dir.join(format!("{plugin}.js"));
-    let script = if live { live_script(bus, &plugin) } else { once_script(bus) };
+    let dest = bus.unique_name().map(|n| n.as_str().to_owned()).unwrap_or_default();
+    let script = if live { live_script(&dest, &plugin) } else { once_script(&dest) };
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
     let wrote = file.write_all(script.as_bytes()).is_ok();
     drop(file);
@@ -264,8 +265,7 @@ fn unload(bus: &Connection, plugin: &str) {
 /// The script functions both kinds share: `send(gone, done)` reports every
 /// window except `gone` (a window being removed) to our D-Bus object, and
 /// calls `done` when our process answers.
-fn script_defs(bus: &Connection) -> String {
-    let dest = bus.unique_name().map(|n| n.as_str().to_owned()).unwrap_or_default();
+fn script_defs(dest: &str) -> String {
     format!(
         r#"var ws = workspace;
 function activeWindow() {{ return ws.activeWindow || ws.activeClient; }}
@@ -305,8 +305,8 @@ function send(gone, done) {{
     )
 }
 
-fn once_script(bus: &Connection) -> String {
-    format!("(function() {{\n{}send(null);\n}})();\n", script_defs(bus))
+fn once_script(dest: &str) -> String {
+    format!("(function() {{\n{}send(null);\n}})();\n", script_defs(dest))
 }
 
 /// Reports now, then on each change. Plasma 6 names come first, then the
@@ -318,7 +318,7 @@ fn once_script(bus: &Connection) -> String {
 ///
 /// While a window is moved or resized by hand, its geometry changes are not
 /// reported; one report follows when the move or resize ends.
-fn live_script(bus: &Connection, plugin: &str) -> String {
+fn live_script(dest: &str, plugin: &str) -> String {
     format!(
         r#"(function() {{
 {defs}var unanswered = 0;
@@ -354,7 +354,7 @@ if (ws.clientFinishUserMovedResized) ws.clientFinishUserMovedResized.connect(fun
 report(null);
 }})();
 "#,
-        defs = script_defs(bus)
+        defs = script_defs(dest)
     )
 }
 
@@ -450,5 +450,51 @@ mod tests {
             }
             let _ = parse_list(&s);
         }
+    }
+
+    #[test]
+    fn report_wakes_a_waiting_thread() {
+        let shared = Arc::new(Shared::default());
+        let reply = Reply { shared: Arc::clone(&shared) };
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            reply.report("[]".into());
+        });
+        let start = Instant::now();
+        assert!(shared.wait_past(0, Duration::from_secs(5)), "the report should end the wait");
+        assert!(start.elapsed() < Duration::from_secs(2), "woke late: {:?}", start.elapsed());
+        sender.join().unwrap();
+        // Already past: no wait. Nothing new: a timeout.
+        assert!(shared.wait_past(0, Duration::ZERO));
+        assert!(!shared.wait_past(1, Duration::from_millis(50)));
+        assert_eq!(shared.count(), 1);
+    }
+
+    /// Runs the generated scripts in Node against a fake KWin; see
+    /// kwin_test_harness.js. Skipped where Node is missing.
+    #[test]
+    fn scripts_behave_in_a_fake_kwin() {
+        if std::process::Command::new("node").arg("--version").output().is_err() {
+            eprintln!("skip: node not found");
+            return;
+        }
+        let plugin = "wininfo_live_test";
+        let prelude = format!(
+            "const SCRIPT_LIVE = {}; const SCRIPT_ONCE = {}; const PLUGIN = {}; const UNANSWERED = {};\n",
+            serde_json::to_string(&live_script(":1.42", plugin)).unwrap(),
+            serde_json::to_string(&once_script(":1.42")).unwrap(),
+            serde_json::to_string(plugin).unwrap(),
+            UNANSWERED,
+        );
+        let file = std::env::temp_dir().join(format!("wininfo-kwin-test-{}.js", std::process::id()));
+        std::fs::write(&file, prelude + include_str!("kwin_test_harness.js")).unwrap();
+        let out = std::process::Command::new("node").arg(&file).output().unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
