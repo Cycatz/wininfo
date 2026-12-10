@@ -77,7 +77,4 @@ jobs:
           merge-multiple: true
       - name: Publish to npm
         working-directory: crates/wininfo-node
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        # Uses trusted publishing when npm has it set up, else the token.
-        run: npm publish --access public
+        run: npm publish --provenance --access public

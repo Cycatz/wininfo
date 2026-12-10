@@ -177,8 +177,8 @@ impl WaylandConn {
             if let Err(err) = guard.read() {
                 if Self::is_fatal(&err) {
                     self.mark_dead();
+                    std::thread::sleep(timeout);
                 }
-                std::thread::sleep(timeout);
                 return false;
             }
             let _ = self.queue.dispatch_pending(&mut self.state);
