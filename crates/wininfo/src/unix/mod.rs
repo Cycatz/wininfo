@@ -177,7 +177,7 @@ impl Unix {
     pub fn wait(&mut self, interval: Duration) -> bool {
         if let Some(w) = self.waylands.iter_mut().find(|w| w.owned() && w.has_backend()) {
             w.wait(interval)
-        } else if self.use_kwin_dbus() && self.kwin_dbus.is_live() {
+        } else if self.use_kwin_dbus() {
             self.kwin_dbus.wait(interval)
         } else {
             std::thread::sleep(interval);

@@ -9,7 +9,11 @@
 //! object with the window list each time the focus, a title, a window state,
 //! or the active window's geometry changes. `active` and `list` read the
 //! latest report, and `wait` wakes on the next one, so `watch` reacts at once.
-//! If that script cannot be loaded, each call runs a one-shot script instead.
+//!
+//! The live script starts on the first `wait` or the second call, so a single
+//! call (one `wininfo active`) runs a one-shot script instead. It unloads
+//! itself when its reports go unanswered (our process died, even by Ctrl+C),
+//! and while it cannot be loaded, each call runs a one-shot script.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -36,6 +40,8 @@ const FIRST_REPORT: Duration = Duration::from_millis(500);
 /// How often to ask KWin whether the live script is still loaded. A KWin
 /// restart drops it, and it is then loaded again.
 const RECHECK: Duration = Duration::from_secs(5);
+/// Reports in a row without an answer before the live script unloads itself.
+const UNANSWERED: u32 = 20;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -83,10 +89,12 @@ pub(crate) struct KwinDbus {
     live: Option<String>,
     /// When KWin last said the live script is loaded.
     checked: Option<Instant>,
-    /// The live script failed to load: use one-shot scripts from now on.
-    no_live: bool,
+    /// The live script failed to load: try again after this.
+    retry_at: Option<Instant>,
     /// The report count that `active` or `list` last read.
     read: u64,
+    /// Calls to `list` (and so `active`) so far.
+    calls: u32,
 }
 
 impl KwinDbus {
@@ -108,7 +116,11 @@ impl KwinDbus {
     }
 
     pub fn list(&mut self) -> Option<Vec<Window>> {
-        let payload = match self.ensure_live().then(|| self.latest()).flatten() {
+        self.calls = self.calls.saturating_add(1);
+        // A single call does not need the live script; a second one likely
+        // means more will follow.
+        let want_live = self.live.is_some() || self.calls >= 2;
+        let payload = match (want_live && self.ensure_live()).then(|| self.latest()).flatten() {
             Some(payload) => payload,
             None => self.query()?,
         };
@@ -116,15 +128,26 @@ impl KwinDbus {
         (!wins.is_empty()).then_some(wins)
     }
 
-    /// True while the live script reports changes, so `wait` can wake on them.
-    pub fn is_live(&self) -> bool {
-        self.live.is_some()
-    }
-
     /// Blocks until the live script reports a change that `active` or `list`
-    /// has not read yet, or `timeout` passes. Returns true on a change.
+    /// has not read yet, or `timeout` passes. Returns true on a change. It
+    /// checks on the script at least every RECHECK, so a KWin restart during
+    /// a long wait loads it again (and its first report ends the wait).
     pub fn wait(&mut self, timeout: Duration) -> bool {
-        self.shared.wait_past(self.read, timeout)
+        let end = Instant::now() + timeout;
+        loop {
+            let now = Instant::now();
+            if now >= end {
+                return false;
+            }
+            let step = (end - now).min(RECHECK);
+            if self.ensure_live() {
+                if self.shared.wait_past(self.read, step) {
+                    return true;
+                }
+            } else {
+                std::thread::sleep(step);
+            }
+        }
     }
 
     fn latest(&mut self) -> Option<String> {
@@ -135,7 +158,7 @@ impl KwinDbus {
 
     /// Makes sure the live script is loaded. Returns false if it cannot be.
     fn ensure_live(&mut self) -> bool {
-        if self.no_live {
+        if self.retry_at.is_some_and(|t| Instant::now() < t) {
             return false;
         }
         let Some(bus) = self.bus() else { return false };
@@ -155,19 +178,19 @@ impl KwinDbus {
             self.live = None;
         }
         let before = self.shared.count();
-        match run_script(&bus, &live_script(&bus), true) {
+        match run_script(&bus, true) {
             Some(plugin) if self.shared.wait_past(before, FIRST_REPORT) => {
                 self.live = Some(plugin);
                 self.checked = Some(Instant::now());
+                self.retry_at = None;
                 true
             }
-            Some(plugin) => {
-                unload(&bus, &plugin);
-                self.no_live = true;
-                false
-            }
-            None => {
-                self.no_live = true;
+            failed => {
+                if let Some(plugin) = failed {
+                    unload(&bus, &plugin);
+                }
+                // KWin may be restarting: try again later.
+                self.retry_at = Some(Instant::now() + RECHECK);
                 false
             }
         }
@@ -177,7 +200,7 @@ impl KwinDbus {
     fn query(&mut self) -> Option<String> {
         let bus = self.bus()?;
         let before = self.shared.count();
-        let plugin = run_script(&bus, &once_script(&bus), false)?;
+        let plugin = run_script(&bus, false)?;
         let got = self.shared.wait_past(before, FIRST_REPORT);
         unload(&bus, &plugin);
         got.then(|| self.latest()).flatten()
@@ -192,9 +215,9 @@ impl Drop for KwinDbus {
     }
 }
 
-/// Writes `script` to a private file, loads it into KWin, and runs it.
-/// Returns the plugin name. A failed one is unloaded again.
-fn run_script(bus: &Connection, script: &str, live: bool) -> Option<String> {
+/// Writes the live or one-shot script to a private file, loads it into
+/// KWin, and runs it. Returns the plugin name. A failed one is unloaded.
+fn run_script(bus: &Connection, live: bool) -> Option<String> {
     let id = SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let kind = if live { "live" } else { "once" };
@@ -204,6 +227,7 @@ fn run_script(bus: &Connection, script: &str, live: bool) -> Option<String> {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     let path = dir.join(format!("{plugin}.js"));
+    let script = if live { live_script(bus, &plugin) } else { once_script(bus) };
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
     let wrote = file.write_all(script.as_bytes()).is_ok();
     drop(file);
@@ -237,15 +261,16 @@ fn unload(bus: &Connection, plugin: &str) {
     let _ = bus.call_method(Some(KWIN_DEST), SCRIPTING_PATH, Some(SCRIPTING_IFACE), "unloadScript", &(plugin,));
 }
 
-/// The script functions both kinds share: `send(gone)` reports every window
-/// except `gone` (a window being removed) to our D-Bus object.
+/// The script functions both kinds share: `send(gone, done)` reports every
+/// window except `gone` (a window being removed) to our D-Bus object, and
+/// calls `done` when our process answers.
 fn script_defs(bus: &Connection) -> String {
     let dest = bus.unique_name().map(|n| n.as_str().to_owned()).unwrap_or_default();
     format!(
         r#"var ws = workspace;
 function activeWindow() {{ return ws.activeWindow || ws.activeClient; }}
 function windows() {{ return ws.windowList ? ws.windowList() : (ws.clientList ? ws.clientList() : []); }}
-function send(gone) {{
+function send(gone, done) {{
   var active = activeWindow();
   var list = windows();
   var out = [];
@@ -272,7 +297,9 @@ function send(gone) {{
       minimized: Boolean(w.minimized)
     }});
   }}
-  callDBus({dest:?}, {REPLY_PATH:?}, {REPLY_IFACE:?}, "Report", JSON.stringify(out));
+  var json = JSON.stringify(out);
+  if (done) callDBus({dest:?}, {REPLY_PATH:?}, {REPLY_IFACE:?}, "Report", json, done);
+  else callDBus({dest:?}, {REPLY_PATH:?}, {REPLY_IFACE:?}, "Report", json);
 }}
 "#
     )
@@ -284,26 +311,47 @@ fn once_script(bus: &Connection) -> String {
 
 /// Reports now, then on each change. Plasma 6 names come first, then the
 /// Plasma 5 ones.
-fn live_script(bus: &Connection) -> String {
+///
+/// After UNANSWERED reports in a row get no answer (our process is gone),
+/// the script asks KWin to unload it. A slow answer only costs a reload:
+/// `ensure_live` notices within RECHECK.
+///
+/// While a window is moved or resized by hand, its geometry changes are not
+/// reported; one report follows when the move or resize ends.
+fn live_script(bus: &Connection, plugin: &str) -> String {
     format!(
         r#"(function() {{
-{defs}function track(w) {{
+{defs}var unanswered = 0;
+function report(gone) {{
+  if (unanswered >= {UNANSWERED}) {{
+    callDBus({KWIN_DEST:?}, {SCRIPTING_PATH:?}, {SCRIPTING_IFACE:?}, "unloadScript", {plugin:?});
+    return;
+  }}
+  unanswered++;
+  send(gone, function() {{ unanswered = 0; }});
+}}
+function moving(w) {{ return Boolean(w.move || w.resize); }}
+function track(w) {{
   if (!w) return;
   var signals = [w.captionChanged, w.desktopsChanged || w.desktopChanged, w.outputChanged || w.screenChanged,
                  w.fullScreenChanged, w.minimizedChanged, w.maximizedChanged];
-  for (var i = 0; i < signals.length; i++) if (signals[i]) signals[i].connect(function() {{ send(null); }});
-  // Only the active window's moves, so dragging other windows sends nothing.
-  if (w.frameGeometryChanged) w.frameGeometryChanged.connect(function() {{ if (w === activeWindow()) send(null); }});
+  for (var i = 0; i < signals.length; i++) if (signals[i]) signals[i].connect(function() {{ report(null); }});
+  // Only the active window's geometry, and not during a drag.
+  if (w.frameGeometryChanged) w.frameGeometryChanged.connect(function() {{
+    if (w === activeWindow() && !moving(w)) report(null);
+  }});
+  if (w.interactiveMoveResizeFinished) w.interactiveMoveResizeFinished.connect(function() {{ report(null); }});
 }}
 var list = windows();
 for (var i = 0; i < list.length; i++) track(list[i]);
 var added = ws.windowAdded || ws.clientAdded;
-if (added) added.connect(function(w) {{ track(w); send(null); }});
+if (added) added.connect(function(w) {{ track(w); report(null); }});
 var removed = ws.windowRemoved || ws.clientRemoved;
-if (removed) removed.connect(function(w) {{ send(w); }});
+if (removed) removed.connect(function(w) {{ report(w); }});
 var activated = ws.windowActivated || ws.clientActivated;
-if (activated) activated.connect(function() {{ send(null); }});
-send(null);
+if (activated) activated.connect(function() {{ report(null); }});
+if (ws.clientFinishUserMovedResized) ws.clientFinishUserMovedResized.connect(function() {{ report(null); }});
+report(null);
 }})();
 "#,
         defs = script_defs(bus)
