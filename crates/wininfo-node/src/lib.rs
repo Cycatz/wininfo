@@ -194,7 +194,7 @@ impl Wininfo {
                     check_now = false;
                     waited = Duration::ZERO;
                     if let Some(now) = wi.active()
-                        && last.as_ref() != Some(&now)
+                        && !last.as_ref().is_some_and(|prev| prev.same_focus(&now))
                     {
                         last = Some(now.clone());
                         let status = tsfn.call(Window::from(now), ThreadsafeFunctionCallMode::NonBlocking);

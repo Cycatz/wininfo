@@ -237,7 +237,7 @@ impl Watch {
                 waited = Duration::ZERO;
                 let inner = &mut wi.inner;
                 if let Some(now) = py.detach(|| inner.active())
-                    && self.last.as_ref() != Some(&now)
+                    && !self.last.as_ref().is_some_and(|prev| prev.same_focus(&now))
                 {
                     self.last = Some(now.clone());
                     return Ok(now.into());

@@ -8,40 +8,73 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::{Backend, Geometry, Window};
 
+struct Atoms {
+    utf8_string: Option<Atom>,
+    active_window: Option<Atom>,
+    client_list: Option<Atom>,
+    wm_name: Option<Atom>,
+    wm_pid: Option<Atom>,
+    wm_desktop: Option<Atom>,
+    wm_state: Option<Atom>,
+    state_fullscreen: Option<Atom>,
+    state_max_horz: Option<Atom>,
+    state_max_vert: Option<Atom>,
+    state_hidden: Option<Atom>,
+}
+
+impl Atoms {
+    fn intern(conn: &RustConnection) -> Self {
+        Self {
+            utf8_string: atom(conn, b"UTF8_STRING"),
+            active_window: atom(conn, b"_NET_ACTIVE_WINDOW"),
+            client_list: atom(conn, b"_NET_CLIENT_LIST"),
+            wm_name: atom(conn, b"_NET_WM_NAME"),
+            wm_pid: atom(conn, b"_NET_WM_PID"),
+            wm_desktop: atom(conn, b"_NET_WM_DESKTOP"),
+            wm_state: atom(conn, b"_NET_WM_STATE"),
+            state_fullscreen: atom(conn, b"_NET_WM_STATE_FULLSCREEN"),
+            state_max_horz: atom(conn, b"_NET_WM_STATE_MAXIMIZED_HORZ"),
+            state_max_vert: atom(conn, b"_NET_WM_STATE_MAXIMIZED_VERT"),
+            state_hidden: atom(conn, b"_NET_WM_STATE_HIDDEN"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct X11 {
-    conn: Option<(RustConnection, XWindow)>,
+    conn: Option<(RustConnection, XWindow, Atoms)>,
     tried: bool,
 }
 
 impl X11 {
-    fn conn(&mut self) -> Option<&(RustConnection, XWindow)> {
+    fn conn(&mut self) -> Option<&(RustConnection, XWindow, Atoms)> {
         if self.conn.is_none() && !self.tried {
             self.tried = true;
             if let Ok((conn, screen)) = x11rb::connect(None) {
                 let root = conn.setup().roots[screen].root;
-                self.conn = Some((conn, root));
+                let atoms = Atoms::intern(&conn);
+                self.conn = Some((conn, root, atoms));
             }
         }
         self.conn.as_ref()
     }
 
     pub fn active(&mut self) -> Option<Window> {
-        let (conn, root) = self.conn()?;
-        let active = active_window(conn, *root)?;
-        let mut win = describe(conn, *root, active);
+        let (conn, root, atoms) = self.conn()?;
+        let active = active_window(conn, *root, atoms)?;
+        let mut win = describe(conn, *root, atoms, active);
         win.active = true;
         Some(win)
     }
 
     pub fn list(&mut self) -> Option<Vec<Window>> {
-        let (conn, root) = self.conn()?;
-        let clients = property(conn, *root, atom(conn, b"_NET_CLIENT_LIST")?, AtomEnum::WINDOW.into())?;
-        let active = active_window(conn, *root);
+        let (conn, root, atoms) = self.conn()?;
+        let clients = property(conn, *root, atoms.client_list?, AtomEnum::WINDOW.into())?;
+        let active = active_window(conn, *root, atoms);
         Some(
             values32(&clients)
                 .map(|id| {
-                    let mut win = describe(conn, *root, id);
+                    let mut win = describe(conn, *root, atoms, id);
                     win.active = Some(id) == active;
                     win
                 })
@@ -63,15 +96,15 @@ fn values32(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
     bytes.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes(*c))
 }
 
-fn active_window(conn: &RustConnection, root: XWindow) -> Option<XWindow> {
-    let value = property(conn, root, atom(conn, b"_NET_ACTIVE_WINDOW")?, AtomEnum::WINDOW.into())?;
+fn active_window(conn: &RustConnection, root: XWindow, atoms: &Atoms) -> Option<XWindow> {
+    let value = property(conn, root, atoms.active_window?, AtomEnum::WINDOW.into())?;
     values32(&value).next().filter(|&w| w != 0)
 }
 
-fn describe(conn: &RustConnection, root: XWindow, window: XWindow) -> Window {
-    let utf8 = atom(conn, b"UTF8_STRING");
-    let title = atom(conn, b"_NET_WM_NAME")
-        .zip(utf8)
+fn describe(conn: &RustConnection, root: XWindow, atoms: &Atoms, window: XWindow) -> Window {
+    let title = atoms
+        .wm_name
+        .zip(atoms.utf8_string)
         .and_then(|(name, utf8)| property(conn, window, name, utf8))
         .or_else(|| property(conn, window, AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
         .map(|v| String::from_utf8_lossy(&v).into_owned())
@@ -83,7 +116,8 @@ fn describe(conn: &RustConnection, root: XWindow, window: XWindow) -> Window {
             String::from_utf8_lossy(parts.get(1).or(parts.first()).copied().unwrap_or_default()).into_owned()
         })
         .unwrap_or_default();
-    let pid = atom(conn, b"_NET_WM_PID")
+    let pid = atoms
+        .wm_pid
         .and_then(|a| property(conn, window, a, AtomEnum::CARDINAL.into()))
         .and_then(|v| values32(&v).next())
         .filter(|&p| p > 0);
@@ -95,19 +129,21 @@ fn describe(conn: &RustConnection, root: XWindow, window: XWindow) -> Window {
             .map_or((g.x as i32, g.y as i32), |t| (t.dst_x as i32, t.dst_y as i32));
         Geometry { x, y, width: g.width as u32, height: g.height as u32 }
     });
-    let workspace = atom(conn, b"_NET_WM_DESKTOP")
+    let workspace = atoms
+        .wm_desktop
         .and_then(|a| property(conn, window, a, AtomEnum::CARDINAL.into()))
         .and_then(|v| values32(&v).next())
         .filter(|&d| d != u32::MAX)
         .map(|d| d.to_string());
-    let states: Vec<Atom> = atom(conn, b"_NET_WM_STATE")
+    let states: Vec<Atom> = atoms
+        .wm_state
         .and_then(|a| property(conn, window, a, AtomEnum::ATOM.into()))
         .map(|v| values32(&v).collect())
         .unwrap_or_default();
-    let has_state = |name: &[u8]| atom(conn, name).is_some_and(|a| states.contains(&a));
-    let fullscreen = has_state(b"_NET_WM_STATE_FULLSCREEN");
-    let maximized = has_state(b"_NET_WM_STATE_MAXIMIZED_HORZ") || has_state(b"_NET_WM_STATE_MAXIMIZED_VERT");
-    let minimized = has_state(b"_NET_WM_STATE_HIDDEN");
+    let has_state = |a: Option<Atom>| a.is_some_and(|a| states.contains(&a));
+    let fullscreen = has_state(atoms.state_fullscreen);
+    let maximized = has_state(atoms.state_max_horz) || has_state(atoms.state_max_vert);
+    let minimized = has_state(atoms.state_hidden);
     Window {
         id: Some(format!("0x{window:x}")),
         title,

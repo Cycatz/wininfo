@@ -89,13 +89,13 @@ def main():
     else:
         check("title", title == TITLE, repr(title))
 
-    # A child that waits, as a shell's program would. Windows picks the
-    # newest program under the window's process; macOS, like Linux, looks
-    # for a terminal, and our process has none, so it names us.
+    # A child that waits, as a shell's program would. Our process is not a
+    # terminal, so every system names us, not the child: Windows only looks
+    # under known terminals, and macOS, like Linux, looks for a terminal.
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     time.sleep(1)
     (proc,) = run(wininfo, "proc", str(me))
-    want = child.pid if BACKEND == "windows" else me
+    want = me
     child.kill()
     check("proc", proc["pid"] == want and "python" in proc["name"].lower(), f"{proc['pid']} {proc['name']}")
 

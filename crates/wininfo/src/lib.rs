@@ -141,6 +141,17 @@ pub struct Window {
     pub minimized: bool,
 }
 
+impl Window {
+    /// True if `other` is the same window with the same title (ignoring
+    /// geometry, monitor, workspace, and state changes). Used by `watch`.
+    pub fn same_focus(&self, other: &Window) -> bool {
+        self.id == other.id
+            && self.app_id == other.app_id
+            && self.pid == other.pid
+            && self.title == other.title
+    }
+}
+
 /// A process: for a window's pid, see [`foreground`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -289,7 +300,7 @@ fn watch_loop<S>(
     let mut last: Option<Window> = None;
     loop {
         if let Some(now) = poll_active(state)
-            && last.as_ref() != Some(&now)
+            && !last.as_ref().is_some_and(|prev| prev.same_focus(&now))
         {
             if !on_change(&now) {
                 return;
@@ -359,5 +370,28 @@ mod tests {
             ]
         );
         assert_eq!(waits, 4);
+    }
+
+    #[test]
+    fn watch_ignores_geometry_changes() {
+        let mut a = win("kitty", "a");
+        a.geometry = Some(Geometry { x: 0, y: 0, width: 800, height: 600 });
+        let mut moved = a.clone();
+        moved.geometry = Some(Geometry { x: 200, y: 100, width: 800, height: 600 });
+        let b = win("kitty", "b");
+
+        let mut seq = vec![Some(a), Some(moved), Some(b)].into_iter();
+        let mut titles = Vec::new();
+        watch_loop(
+            &mut seq,
+            Duration::from_millis(10),
+            |s| s.next().flatten(),
+            |_, _| true,
+            |w| {
+                titles.push(w.title.clone());
+                titles.len() < 2
+            },
+        );
+        assert_eq!(titles, vec!["a", "b"]);
     }
 }

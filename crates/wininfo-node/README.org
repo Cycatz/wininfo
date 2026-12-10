@@ -5,7 +5,7 @@ its foreground process on Linux (Wayland and X11), the BSDs, macOS, and
 Windows. Works in Node.js and Bun.
 
 #+begin_src js
-const wininfo = require("wininfo");
+const wininfo = require("@cycatz/wininfo");
 
 const win = wininfo.active();
 console.log(win.appId, win.title, win.pid);

@@ -2,16 +2,18 @@
 
 [[https://crates.io/crates/wininfo][https://img.shields.io/crates/v/wininfo.svg]]
 [[https://pypi.org/project/pywininfo/][https://img.shields.io/pypi/v/pywininfo.svg]]
+[[https://www.npmjs.com/package/@cycatz/wininfo][https://img.shields.io/npm/v/%40cycatz%2Fwininfo.svg]]
 
 wininfo is a cross-platform library and CLI for querying the active
 window and its foreground process on Linux (Wayland and X11), the BSDs,
 macOS, and Windows.
 
-wininfo queries the active window's title, app ID, and PID, enumerates
-open windows, and subscribes to focus and title change events. Given a
-window's PID, it also resolves the foreground process (such as the
-active child inside a terminal emulator), its command line, and its
-current working directory.
+wininfo queries the active window's ID, title, app ID, app name, PID,
+geometry, workspace, monitor, and window states (fullscreen, maximized,
+minimized), enumerates open windows, and subscribes to focus and title
+change events. Given a window's PID, it also resolves the foreground
+process (such as the active child inside a terminal emulator), its
+executable path, its command line, and its current working directory.
 
 wininfo is available as a CLI, a Rust crate, a C library
 (=libwininfo=), a Python module, and a JavaScript addon for Node.js and
@@ -55,12 +57,13 @@ or XWayland).
 cargo install wininfo-cli     # CLI
 cargo add wininfo             # Rust library
 pip install pywininfo         # Python module
+npm install @cycatz/wininfo   # Node.js / Bun addon
 #+end_src
 
 On Linux and the BSDs, no C libraries are required to build:
 =libwayland-client= is loaded at runtime via =dlopen= when present, and
 D-Bus and X11 are implemented in Rust. See [[*Build][Build]] for the C
-library and JavaScript addon.
+library.
 
 * Command
 
@@ -75,8 +78,9 @@ commands:
 
 options:
   -f, --format FORMAT   print FORMAT instead of JSON, one line each.
-                        Fields: {title} {app_id} {pid} {backend}
-                        {active} {program} {command} {cwd}
+                        Fields: {id} {title} {app_id} {app_name} {pid}
+                        {backend} {active} {workspace} {monitor}
+                        {program} {command} {exe} {cwd}
   -b, --backend LIST    use only these backends: kde, wlr, gnome, x11,
                         macos, windows
   -n, --no-foreground   skip the program in front (faster)
@@ -86,9 +90,14 @@ options:
 Without =-f=, wininfo prints one JSON object per line:
 
 #+begin_src json
-{"backend": "kde", "active": true, "title": "Inbox - Gmail - Mozilla Firefox",
- "app_id": "org.mozilla.firefox", "pid": 7120,
- "foreground": {"pid": 7120, "name": "firefox", "command": ["/usr/lib64/firefox/firefox"], "cwd": "/home/me"}}
+{"id": "{e2b0eaf3-c25c-4bdd-81e0-88e10f66cc28}", "backend": "kde", "active": true,
+ "title": "Inbox - Gmail - Mozilla Firefox", "app_id": "org.mozilla.firefox",
+ "app_name": "Firefox", "pid": 7120,
+ "geometry": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+ "workspace": "Desktop 1", "monitor": "HDMI-A-1",
+ "fullscreen": false, "maximized": true, "minimized": false,
+ "foreground": {"pid": 7120, "name": "firefox", "command": ["/usr/lib64/firefox/firefox"],
+                "exe": "/usr/lib64/firefox/firefox", "cwd": "/home/me"}}
 #+end_src
 
 Examples:
@@ -125,6 +134,10 @@ Windows, it polls every =--interval= milliseconds.
 - *Windows*
   - Resolves the foreground process as the newest child under the
     window's process, excluding console hosts.
+- *Workspace values*
+  - Backend-dependent: KDE Wayland reports a virtual desktop UUID, KDE
+    D-Bus scripting reports the desktop name (such as =Desktop 1=), and
+    X11 and GNOME report a 0-based numeric index.
 - *Tabbed terminals*
   - All tabs share one process, so wininfo picks the most recently
     started foreground process across tabs.
@@ -161,7 +174,7 @@ Install with =pip install pywininfo= (or =pip install ./crates/wininfo-python= f
 * JavaScript
 
 #+begin_src js
-const wininfo = require("wininfo");
+const wininfo = require("@cycatz/wininfo");
 
 const win = wininfo.active();
 console.log(win.appId, win.title, win.pid && wininfo.foreground(win.pid));
@@ -170,9 +183,9 @@ const watcher = new wininfo.Wininfo().watch((w) => {
 });
 #+end_src
 
-Build with =cargo build --release -p wininfo-node= (or =npm run build= in
-=crates/wininfo-node=). The addon works in Node.js and Bun and includes
-TypeScript types.
+Install with =npm install @cycatz/wininfo= (or build from source with
+=cargo build --release -p wininfo-node=). The addon works in Node.js and
+Bun and includes TypeScript types.
 
 * C
 

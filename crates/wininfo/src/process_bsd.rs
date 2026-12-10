@@ -217,7 +217,7 @@ pub fn all() -> HashMap<u32, Stat> {
     entries().into_iter().map(|(pid, stat, _)| (pid, stat)).collect()
 }
 
-fn exe(pid: u32, cmd: &[String]) -> Option<PathBuf> {
+fn exe(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "freebsd")]
     {
         let mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PATHNAME, pid as c_int];
@@ -237,12 +237,10 @@ fn exe(pid: u32, cmd: &[String]) -> Option<PathBuf> {
         }
     }
     let _ = pid;
-    cmd.first().filter(|s| s.starts_with('/')).map(PathBuf::from)
+    None
 }
 
 pub fn process(pid: u32) -> Option<Process> {
     let name = entries().into_iter().find(|(p, ..)| *p == pid)?.2;
-    let cmd = command(pid);
-    let exe_path = exe(pid, &cmd);
-    Some(Process { pid, name, command: cmd, exe: exe_path, cwd: cwd(pid) })
+    Some(Process { pid, name, command: command(pid), exe: exe(pid), cwd: cwd(pid) })
 }

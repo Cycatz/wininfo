@@ -18,9 +18,13 @@ int main(void) {
     CHECK(wininfo_process_info((int32_t)getpid(), &p) == 0);
     CHECK(p.pid == getpid());
     CHECK(strstr(p.name, "capi_test") != NULL);
+    CHECK(p.argc > 0 && p.argv != NULL && p.argv[0] != NULL);
+    CHECK(p.exe != NULL && p.exe[0] == '/');
     CHECK(p.cwd[0] == '/');
     wininfo_process_clear(&p);
     CHECK(p.name == NULL);
+    CHECK(p.argv == NULL && p.argc == 0);
+    CHECK(p.exe == NULL);
     CHECK(wininfo_process_info(-1, &p) == -1);
 
     wininfo *wi = wininfo_new_empty();
@@ -35,8 +39,10 @@ int main(void) {
     wininfo_window w;
     if (wininfo_active(wi, &w) == 0) {
         printf("active: %s|%s|%s\n", w.backend, w.app_id, w.title);
+        CHECK(w.id != NULL && w.app_name != NULL);
+        CHECK(w.workspace != NULL && w.monitor != NULL);
         wininfo_window_clear(&w);
-        CHECK(w.title == NULL);
+        CHECK(w.title == NULL && w.id == NULL);
     } else {
         printf("no active window (no desktop?)\n");
     }

@@ -2,10 +2,11 @@
 //! (zwlr_foreign_toplevel_manager_v1), on our own connection or a host's.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::time::Duration;
 
-use wayland_backend::client::{Backend as WlBackend, ObjectId};
+use wayland_backend::client::{Backend as WlBackend, ObjectId, WaylandError};
 use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
 use wayland_protocols_plasma::plasma_window_management::client::{
@@ -105,6 +106,10 @@ impl WaylandConn {
         self.state.windows.clear();
     }
 
+    fn is_fatal(err: &WaylandError) -> bool {
+        !matches!(err, WaylandError::Io(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted))
+    }
+
     pub fn has_backend(&self) -> bool {
         !self.dead && (self.state.kde.is_some() || self.state.wlr.is_some())
     }
@@ -115,7 +120,9 @@ impl WaylandConn {
             return;
         }
         let _ = self.queue.dispatch_pending(&mut self.state);
-        if self.conn.flush().is_err() {
+        if let Err(err) = self.conn.flush()
+            && Self::is_fatal(&err)
+        {
             self.mark_dead();
         }
     }
@@ -144,7 +151,9 @@ impl WaylandConn {
             std::thread::sleep(timeout);
             return false;
         }
-        if self.conn.flush().is_err() {
+        if let Err(err) = self.conn.flush()
+            && Self::is_fatal(&err)
+        {
             self.mark_dead();
             std::thread::sleep(timeout);
             return false;
@@ -165,8 +174,10 @@ impl WaylandConn {
                 std::thread::sleep(timeout);
                 return false;
             }
-            if guard.read().is_err() {
-                self.mark_dead();
+            if let Err(err) = guard.read() {
+                if Self::is_fatal(&err) {
+                    self.mark_dead();
+                }
                 std::thread::sleep(timeout);
                 return false;
             }
@@ -392,6 +403,13 @@ impl Dispatch<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, ()> 
                     && !name.is_empty()
                 {
                     win.monitor = Some(name.clone());
+                }
+            }
+            Event::OutputLeave { output } => {
+                if let Some(name) = state.outputs.get(&output.id())
+                    && win.monitor.as_deref() == Some(name.as_str())
+                {
+                    win.monitor = None;
                 }
             }
             Event::State { state } => {

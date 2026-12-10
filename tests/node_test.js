@@ -9,6 +9,7 @@ assert.ok(me, "process(pid) should describe this process");
 assert.equal(me.pid, process.pid);
 assert.ok(me.name.length > 0, "process name should be non-empty");
 assert.ok(Array.isArray(me.command), "command should be an array");
+assert.ok(me.exe && me.exe.length > 0, "exe should be present");
 assert.ok(me.cwd, "cwd should be present");
 
 const fg = wininfo.foreground(process.pid);
@@ -24,6 +25,15 @@ if (win) {
   assert.equal(typeof win.appId, "string");
   assert.equal(typeof win.backend, "string");
   assert.equal(typeof win.active, "boolean");
+  assert.equal(typeof win.fullscreen, "boolean");
+  assert.equal(typeof win.maximized, "boolean");
+  assert.equal(typeof win.minimized, "boolean");
+  if (win.geometry) {
+    assert.equal(typeof win.geometry.x, "number");
+    assert.equal(typeof win.geometry.y, "number");
+    assert.equal(typeof win.geometry.width, "number");
+    assert.equal(typeof win.geometry.height, "number");
+  }
   console.log(`active: ${win.backend}|${win.appId}|${win.title}`);
 } else {
   console.log("no active window (no desktop?)");
