@@ -151,15 +151,16 @@ wininfo watch -f '{title}'                        # a line per focus or title ch
 wininfo proc "$(pgrep -n kitty)"                  # what runs in the newest kitty
 #+end_src
 
-=watch= wakes on Wayland window events. Elsewhere (the KDE fallback,
-GNOME, X11, macOS, and Windows), it checks every =--interval=
-milliseconds.
+=watch= wakes on window events on KDE (both ways) and wlroots. On GNOME,
+X11, macOS, and Windows, it checks every =--interval= milliseconds.
 
 * Desktop notes
 
 - *KDE*
-  - Works out of the box via KWin D-Bus scripting (=org.kde.KWin /Scripting=).
-  - For direct Wayland window events (instant =watch=), add
+  - Works out of the box via KWin D-Bus scripting (=org.kde.KWin /Scripting=):
+    wininfo loads one small KWin script that reports each change, and
+    unloads it on exit.
+  - Optional: to read windows over Wayland with no KWin script, add
     =X-KDE-Wayland-Interfaces=org_kde_plasma_window_management= to the
     app's =.desktop= file (see =data/wininfo.desktop=), or pass an
     existing Wayland connection via =attach_wayland()= or
