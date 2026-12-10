@@ -21,6 +21,10 @@ macOS, and Windows. Available as a Rust crate (`wininfo`), a CLI
   `@cycatz/wininfo`), and `.github/workflows/release-crates.yml`
   (crates.io `wininfo`, then `wininfo-cli`). All three use trusted
   publishing, so no tokens are stored.
+- AUR: `packaging/aur/PKGBUILD` builds the `wininfo` (CLI and C library) and
+  `python-wininfo` packages from the release tarball. After a release, bump
+  `pkgver`, reset `pkgrel=1`, update `sha256sums`, regenerate `.SRCINFO`
+  (`makepkg --printsrcinfo > .SRCINFO`), and copy both into the AUR repo.
 
 ## Layout
 
