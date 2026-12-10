@@ -90,10 +90,12 @@ Windows, it polls every =--interval= milliseconds.
 * Desktop notes
 
 - *KDE*
-  - Requires =X-KDE-Wayland-Interfaces=org_kde_plasma_window_management=
-    in the app's =.desktop= file (see =data/wininfo.desktop=).
-  - Hosts with an existing Wayland connection (such as =fcitx5=) can
-    pass it via =attach_wayland()= or =wininfo_attach_wayland()=.
+  - Works out of the box via KWin D-Bus scripting (=org.kde.KWin /Scripting=).
+  - For direct Wayland window events (instant =watch=), add
+    =X-KDE-Wayland-Interfaces=org_kde_plasma_window_management= to the
+    app's =.desktop= file (see =data/wininfo.desktop=), or pass an
+    existing Wayland connection via =attach_wayland()= or
+    =wininfo_attach_wayland()=.
 - *GNOME*
   - Requires a GNOME Shell extension:
     - [[https://github.com/flexagoon/focused-window-dbus][Focused Window D-Bus]] (read-only, tried first)

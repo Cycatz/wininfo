@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "wininfo"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "objc2",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "wininfo-capi"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "wininfo",
@@ -1455,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "wininfo-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "wininfo",
@@ -1463,7 +1463,7 @@ dependencies = [
 
 [[package]]
 name = "wininfo-node"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "napi",
  "napi-build",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "wininfo-python"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "pyo3",
  "wininfo",

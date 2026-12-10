@@ -2,6 +2,7 @@
 //! protocols first, then GNOME's extension, then X11.
 
 mod gnome;
+mod kwin_dbus;
 mod wayland;
 mod x11;
 
@@ -14,6 +15,7 @@ pub(crate) struct Unix {
     /// The caller chose the backends: skip the session checks.
     explicit: bool,
     waylands: Vec<wayland::WaylandConn>,
+    kwin_dbus: kwin_dbus::KwinDbus,
     gnome: gnome::Gnome,
     x11: x11::X11,
     seen: Vec<Backend>,
@@ -31,6 +33,11 @@ fn is_x11_session() -> bool {
     }
 }
 
+fn is_kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
+        || env_has("KDE_FULL_SESSION")
+}
+
 fn is_gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("GNOME"))
 }
@@ -41,6 +48,7 @@ impl Unix {
             backends,
             explicit,
             waylands: Vec::new(),
+            kwin_dbus: kwin_dbus::KwinDbus::default(),
             gnome: gnome::Gnome::default(),
             x11: x11::X11::default(),
             seen: Vec::new(),
@@ -83,6 +91,12 @@ impl Unix {
     /// Under Wayland, X11 sees only XWayland windows and would name the
     /// wrong window as active, so it is only used on X11 sessions, unless
     /// the caller asked for it.
+    fn use_kwin_dbus(&self) -> bool {
+        self.backends.contains(Backend::Kde)
+            && !self.has_wayland_backend()
+            && (self.explicit || is_kde())
+    }
+
     fn use_gnome(&self) -> bool {
         self.backends.contains(Backend::Gnome)
             && !self.has_wayland_backend()
@@ -109,6 +123,7 @@ impl Unix {
             .waylands
             .iter()
             .find_map(|w| w.active())
+            .or_else(|| self.use_kwin_dbus().then(|| self.kwin_dbus.active()).flatten())
             .or_else(|| self.use_gnome().then(|| self.gnome.active()).flatten())
             .or_else(|| self.use_x11().then(|| self.x11.active()).flatten());
         if let Some(win) = &found {
@@ -123,6 +138,8 @@ impl Unix {
         }
         let found = if self.has_wayland_backend() {
             Some(self.waylands.iter().flat_map(|w| w.list()).collect())
+        } else if self.use_kwin_dbus() {
+            self.kwin_dbus.list()
         } else if self.use_gnome() {
             self.gnome.list()
         } else if self.use_x11() {
@@ -137,7 +154,7 @@ impl Unix {
     }
 
     pub fn wait(&mut self, interval: Duration) {
-        if let Some(w) = self.waylands.iter_mut().find(|w| w.owned()) {
+        if let Some(w) = self.waylands.iter_mut().find(|w| w.owned() && w.has_backend()) {
             w.wait(interval);
         } else {
             std::thread::sleep(interval);
