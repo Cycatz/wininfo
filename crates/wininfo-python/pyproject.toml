@@ -3,9 +3,9 @@ requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"
 
 [project]
-name = "wininfo"
-description = "Which window is active, on any desktop: Linux, the BSDs, macOS, and Windows"
-readme = "README.org"
+name = "pywininfo"
+description = "Query the active window and foreground process on Linux, the BSDs, macOS, and Windows"
+readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
 dynamic = ["version"]
