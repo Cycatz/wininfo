@@ -8,48 +8,72 @@ wininfo is a cross-platform library and CLI for querying the active
 window and its foreground process on Linux (Wayland and X11), the BSDs,
 macOS, and Windows.
 
-wininfo queries the active window's ID, title, app ID, app name, PID,
-geometry, workspace, monitor, and window states (fullscreen, maximized,
-minimized), enumerates open windows, and subscribes to focus and title
-change events. Given a window's PID, it also resolves the foreground
-process (such as the active child inside a terminal emulator), its
-executable path, its command line, and its current working directory.
-
-wininfo is available as a CLI, a Rust crate, a C library
-(=libwininfo=), a Python module, and a JavaScript addon for Node.js and
-Bun.
-
 #+begin_src sh
 $ wininfo -f '{app_id}: {title} [{program} in {cwd}]'
 kitty: ~/src/wininfo [nvim in /home/me/src/wininfo]
 #+end_src
 
+- *Window info*: the active window, or every window, with its ID, title, app
+  ID, app name, PID, geometry, workspace, monitor, and states
+  (fullscreen, maximized, minimized).
+- *Changes*: a callback or a line of output each time the focus or the
+  title changes.
+- *Foreground process*: for a window's PID, the program in front (inside
+  a terminal, the program running in it), with its executable, command
+  line, and working folder.
+
+wininfo comes as a CLI, a Rust crate, a C library (=libwininfo=), a
+Python module, and a JavaScript addon for Node.js and Bun.
+
 * Backends
 
-| Desktop                                     | Interface                                              | Title     | App ID          | PID |
-|---------------------------------------------+--------------------------------------------------------+-----------+-----------------+-----|
-| KDE Plasma (Wayland)                        | =org_kde_plasma_window_management=                     | yes       | yes             | yes |
-| Sway, Hyprland, niri, labwc, Wayfire, river | =zwlr_foreign_toplevel_manager_v1=                     | yes       | yes             | no  |
-| GNOME (Wayland)                             | Shell extension (see Desktop notes)                    | yes       | yes (WM class)  | yes |
-| X11                                         | EWMH: =_NET_ACTIVE_WINDOW=, =_NET_WM_NAME=, =WM_CLASS= | yes       | yes (WM class)  | yes |
-| macOS                                       | =NSWorkspace=, =CGWindowListCopyWindowInfo=            | see notes | yes (bundle ID) | yes |
-| Windows                                     | =GetForegroundWindow=, =EnumWindows=                   | yes       | yes (program)   | yes |
+| Backend        | PID | Geometry | Workspace | Monitor | States |
+|----------------+-----+----------+-----------+---------+--------|
+| KDE            | yes | yes      | yes       | no      | yes    |
+| KDE (fallback) | yes | yes      | yes       | yes     | yes    |
+| wlroots        | no  | no       | no        | yes     | yes    |
+| GNOME          | yes | no       | yes       | no      | no     |
+| X11            | yes | yes      | yes       | no      | yes    |
+| macOS          | yes | yes      | no        | no      | no     |
+| Windows        | yes | yes      | no        | no      | partly |
+
+- *KDE*: =org_kde_plasma_window_management= on Wayland. The fallback
+  uses KWin D-Bus scripting.
+- *wlroots* (Sway, Hyprland, niri, labwc, Wayfire, river):
+  =zwlr_foreign_toplevel_manager_v1=.
+- *GNOME*: a Shell extension (see [[*Desktop notes][Desktop notes]]).
+- *X11*: EWMH properties.
+- *macOS*: =NSWorkspace= and =CGWindowListCopyWindowInfo=.
+- *Windows*: =GetForegroundWindow= and =EnumWindows=.
+
+Every backend reports the window ID, title, and app ID. The app ID is
+the Wayland app ID, the WM class on GNOME and X11, the bundle ID on
+macOS, and the program name on Windows. "States" means fullscreen,
+maximized, and minimized; Windows reports maximized and minimized only.
+
+Workspace values depend on the backend: KDE Wayland reports a virtual
+desktop UUID, the KDE fallback reports the desktop name (such as
+=Desktop 1=), and X11 and GNOME report a 0-based index. GNOME's
+workspace needs the Window Calls extension.
 
 For foreground processes, wininfo reads =/proc= on Linux, =sysctl= on
-the BSDs, =libproc= on macOS, and the process list on Windows.
+the BSDs, =libproc= on macOS, and the process list on Windows. In a
+terminal with several tabs, all tabs share one process, so wininfo picks
+the foreground program that started most recently.
 
 * Comparison on Wayland
 
-| Tool        | KDE Wayland | wlroots Wayland | GNOME Wayland       | X11 / macOS / Windows | Terminal child process |
-|-------------+-------------+-----------------+---------------------+-----------------------+------------------------|
-| wininfo     | yes         | yes             | yes (extension)     | yes / yes / yes       | yes                    |
-| get-windows | no          | no              | no                  | yes / yes / yes       | no                     |
-| PyWinCtl    | no          | no              | limited (unsafe)    | yes / yes / yes       | no                     |
-| xdotool     | no          | no              | no                  | yes / no / no         | no                     |
+| Tool        | KDE Wayland   | wlroots Wayland | GNOME Wayland   | X11 / macOS / Windows | Program in terminal |
+|-------------+---------------+-----------------+-----------------+-----------------------+---------------------|
+| *wininfo*   | yes           | yes             | yes (extension) | yes / yes / yes       | yes                 |
+| get-windows | no            | no              | no              | yes / yes / yes       | no                  |
+| PyWinCtl    | XWayland only | XWayland only   | limited         | yes / yes / yes       | no                  |
+| xdotool     | XWayland only | XWayland only   | XWayland only   | yes / no / no         | no                  |
 
-=get-windows= and =xdotool= rely on X11 on Linux, and =PyWinCtl= has
-only limited experimental Wayland support (requiring GNOME unsafe mode
-or XWayland).
+=get-windows= does not support Wayland. =PyWinCtl= and =xdotool= use
+X11, so under Wayland they see only XWayland windows; =PyWinCtl= calls
+its Wayland support unreliable. On KDE, =kdotool= is a Wayland-native
+alternative for scripting.
 
 * Install
 
@@ -60,10 +84,7 @@ pip install pywininfo         # Python module
 npm install @cycatz/wininfo   # Node.js / Bun addon
 #+end_src
 
-On Linux and the BSDs, no C libraries are required to build:
-=libwayland-client= is loaded at runtime via =dlopen= when present, and
-D-Bus and X11 are implemented in Rust. See [[*Build][Build]] for the C
-library.
+Building needs no C libraries. See [[*Build][Build]] for the C library.
 
 * Command
 
@@ -87,7 +108,8 @@ options:
   -i, --interval MS     watch: also check every MS milliseconds (2000)
 #+end_example
 
-Without =-f=, wininfo prints one JSON object per line:
+Without =-f=, wininfo prints one JSON object per line. An example from
+KDE (through the fallback):
 
 #+begin_src json
 {"id": "{e2b0eaf3-c25c-4bdd-81e0-88e10f66cc28}", "backend": "kde", "active": true,
@@ -108,8 +130,9 @@ wininfo watch -f '{title}'                        # a line per focus or title ch
 wininfo proc "$(pgrep -n kitty)"                  # what runs in the newest kitty
 #+end_src
 
-=watch= wakes on Wayland window events. On GNOME, X11, macOS, and
-Windows, it polls every =--interval= milliseconds.
+=watch= wakes on Wayland window events. Elsewhere (the KDE fallback,
+GNOME, X11, macOS, and Windows), it checks every =--interval=
+milliseconds.
 
 * Desktop notes
 
@@ -132,15 +155,9 @@ Windows, it polls every =--interval= milliseconds.
     Settings, Privacy & Security).
   - App name, bundle ID, and PID work without it.
 - *Windows*
-  - Resolves the foreground process as the newest child under the
-    window's process, excluding console hosts.
-- *Workspace values*
-  - Backend-dependent: KDE Wayland reports a virtual desktop UUID, KDE
-    D-Bus scripting reports the desktop name (such as =Desktop 1=), and
-    X11 and GNOME report a 0-based numeric index.
-- *Tabbed terminals*
-  - All tabs share one process, so wininfo picks the most recently
-    started foreground process across tabs.
+  - Inside known terminals (Windows Terminal, cmd, PowerShell, and
+    others), resolves the newest child process. Other apps return their
+    own process.
 
 * Rust
 
@@ -169,7 +186,7 @@ for w in wininfo.Wininfo().watch():   # now, then on each change
     print(w.title)
 #+end_src
 
-Install with =pip install pywininfo= (or =pip install ./crates/wininfo-python= from source).
+From source: =pip install ./crates/wininfo-python=.
 
 * JavaScript
 
@@ -183,9 +200,8 @@ const watcher = new wininfo.Wininfo().watch((w) => {
 });
 #+end_src
 
-Install with =npm install @cycatz/wininfo= (or build from source with
-=cargo build --release -p wininfo-node=). The addon works in Node.js and
-Bun and includes TypeScript types.
+From source: =cargo build --release -p wininfo-node=. The addon works in
+Node.js and Bun and includes TypeScript types.
 
 * C
 
@@ -218,9 +234,9 @@ cargo build --release                              # target/release/wininfo
 python3 tools/install_capi.py --prefix ~/.local    # libwininfo.so, .a, wininfo.h, wininfo.pc
 #+end_src
 
-On Linux and the BSDs, no C libraries are required to build:
-=libwayland-client= is loaded at runtime via =dlopen= when present, and
-D-Bus and X11 are implemented in Rust.
+Building needs no C libraries. On Linux and the BSDs, wininfo loads
+=libwayland-client= at run time when it is present, and its D-Bus and
+X11 code is pure Rust.
 
 * Tests
 
