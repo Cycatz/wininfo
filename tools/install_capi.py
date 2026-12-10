@@ -52,9 +52,19 @@ def main():
     (prefix / "include").mkdir(parents=True, exist_ok=True)
     (libdir / "pkgconfig").mkdir(parents=True, exist_ok=True)
     install(ROOT / "crates/wininfo-capi/include/wininfo.h", prefix / "include" / "wininfo.h")
-    for name in ("libwininfo.so", "libwininfo.a"):
-        if (built / name).exists():
-            install(built / name, libdir / name)
+    if (built / "libwininfo.a").exists():
+        install(built / "libwininfo.a", libdir / "libwininfo.a")
+    if (built / "libwininfo.so").exists():
+        # libwininfo.so.X.Y.Z, then the SONAME link programs load at run
+        # time, then the plain name the linker uses (see the C API's build.rs).
+        major, minor, _ = version.split(".", 2)
+        soname = f"libwininfo.so.0.{minor}" if major == "0" else f"libwininfo.so.{major}"
+        real = f"libwininfo.so.{version}"
+        install(built / "libwininfo.so", libdir / real)
+        for link, target in ((soname, real), ("libwininfo.so", soname)):
+            if (libdir / link).is_symlink() or (libdir / link).exists():
+                (libdir / link).unlink()
+            (libdir / link).symlink_to(target)
     (libdir / "pkgconfig" / "wininfo.pc").write_text(f"""prefix={prefix}
 libdir={libdir}
 includedir=${{prefix}}/include

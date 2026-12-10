@@ -264,6 +264,11 @@ Building needs no C libraries. On Linux and the BSDs, wininfo loads
 =libwayland-client= at run time when it is present, and its D-Bus and
 X11 code is pure Rust.
 
+The shared C library carries its ABI version in its name: programs
+built against 0.4 load =libwininfo.so.0.4=. Before 1.0, each minor
+release may change the C structs, so rebuild your program when you
+upgrade.
+
 * Tests
 
 - =cargo test=: unit tests on any system.

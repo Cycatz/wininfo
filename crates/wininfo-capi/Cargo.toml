@@ -12,4 +12,4 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 libc = "0.2.191"
-wininfo-core = { package = "wininfo", version = "0.3.2", path = "../wininfo" }
+wininfo-core = { package = "wininfo", version = "0.4.0", path = "../wininfo" }

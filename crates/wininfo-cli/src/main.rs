@@ -19,8 +19,9 @@ commands:
 
 options:
   -f, --format FORMAT   print FORMAT instead of JSON, one line each.
-                        Fields: {title} {app_id} {pid} {backend}
-                        {active} {program} {command} {cwd}
+                        Fields: {id} {title} {app_id} {app_name} {pid}
+                        {backend} {active} {workspace} {monitor}
+                        {program} {command} {exe} {cwd}
                         e.g. -f '{app_id}: {title}'
   -b, --backend LIST    use only these backends, e.g. kde or x11,gnome
                         (kde, wlr, gnome, x11, macos, windows)

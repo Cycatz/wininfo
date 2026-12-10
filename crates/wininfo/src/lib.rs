@@ -119,7 +119,11 @@ pub struct Geometry {
 }
 
 /// A window, as one backend sees it.
+///
+/// New fields may come in minor releases, so code outside this crate
+/// reads a `Window` but cannot build one.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Window {
     /// Stable backend-specific window identifier, when available.
     pub id: Option<String>,
@@ -153,7 +157,10 @@ impl Window {
 }
 
 /// A process: for a window's pid, see [`foreground`].
+///
+/// Like [`Window`], it may gain fields in minor releases.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Process {
     pub pid: u32,
     /// Short name, e.g. "nvim".

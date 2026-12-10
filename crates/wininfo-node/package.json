@@ -1,6 +1,6 @@
 {
   "name": "@cycatz/wininfo",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Cross-platform JavaScript addon for querying the active window and foreground process on Linux, the BSDs, macOS, and Windows",
   "main": "index.js",
   "types": "index.d.ts",
