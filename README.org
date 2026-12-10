@@ -9,8 +9,8 @@ window and its foreground process on Linux (Wayland and X11), the BSDs,
 macOS, and Windows.
 
 #+begin_src sh
-$ wininfo -f '{app_id}: {title} [{program} in {cwd}]'
-kitty: ~/src/wininfo [nvim in /home/me/src/wininfo]
+$ wininfo -f '{app_id}: {title}'
+org.mozilla.firefox: Inbox - Gmail - Mozilla Firefox
 #+end_src
 
 - *Window info*: the active window, or every window, with its ID, title, app
@@ -18,9 +18,10 @@ kitty: ~/src/wininfo [nvim in /home/me/src/wininfo]
   (fullscreen, maximized, minimized).
 - *Changes*: a callback or a line of output each time the focus or the
   title changes.
-- *Foreground process*: for a window's PID, the program in front (inside
-  a terminal, the program running in it), with its executable, command
-  line, and working folder.
+- *Program in front*: for a window's PID, find the program in front, with
+  its executable, command line, and working folder. For most apps that is
+  the app itself; in a terminal, it is the program running there, such as
+  nvim.
 
 wininfo comes as a CLI, a Rust crate, a C library (=libwininfo=), a
 Python module, and a JavaScript addon for Node.js and Bun.
