@@ -41,7 +41,7 @@ Python module, and a JavaScript addon for Node.js and Bun.
   uses KWin D-Bus scripting.
 - *wlroots* (Sway, Hyprland, niri, labwc, Wayfire, river):
   =zwlr_foreign_toplevel_manager_v1=.
-- *GNOME*: a Shell extension (see [[*Desktop notes][Desktop notes]]).
+- *GNOME*: a Shell extension (see [[#desktop-notes][Desktop notes]]).
 - *X11*: EWMH properties.
 - *macOS*: =NSWorkspace= and =CGWindowListCopyWindowInfo=.
 - *Windows*: =GetForegroundWindow= and =EnumWindows=.
@@ -84,7 +84,7 @@ pip install pywininfo         # Python module
 npm install @cycatz/wininfo   # Node.js / Bun addon
 #+end_src
 
-Building needs no C libraries. See [[*Build][Build]] for the C library.
+Building needs no C libraries. See [[#build][Build]] for the C library.
 
 * Command
 
@@ -109,17 +109,38 @@ options:
 #+end_example
 
 Without =-f=, wininfo prints one JSON object per line. An example from
-KDE (through the fallback):
+KDE (through the fallback), formatted here for reading:
 
 #+begin_src json
-{"id": "{e2b0eaf3-c25c-4bdd-81e0-88e10f66cc28}", "backend": "kde", "active": true,
- "title": "Inbox - Gmail - Mozilla Firefox", "app_id": "org.mozilla.firefox",
- "app_name": "Firefox", "pid": 7120,
- "geometry": {"x": 0, "y": 0, "width": 1920, "height": 1080},
- "workspace": "Desktop 1", "monitor": "HDMI-A-1",
- "fullscreen": false, "maximized": true, "minimized": false,
- "foreground": {"pid": 7120, "name": "firefox", "command": ["/usr/lib64/firefox/firefox"],
-                "exe": "/usr/lib64/firefox/firefox", "cwd": "/home/me"}}
+{
+  "id": "{e2b0eaf3-c25c-4bdd-81e0-88e10f66cc28}",
+  "backend": "kde",
+  "active": true,
+  "title": "Inbox - Gmail - Mozilla Firefox",
+  "app_id": "org.mozilla.firefox",
+  "app_name": "Firefox",
+  "pid": 7120,
+  "geometry": {
+    "x": 0,
+    "y": 0,
+    "width": 1920,
+    "height": 1080
+  },
+  "workspace": "Desktop 1",
+  "monitor": "HDMI-A-1",
+  "fullscreen": false,
+  "maximized": true,
+  "minimized": false,
+  "foreground": {
+    "pid": 7120,
+    "name": "firefox",
+    "command": [
+      "/usr/lib64/firefox/firefox"
+    ],
+    "exe": "/usr/lib64/firefox/firefox",
+    "cwd": "/home/me"
+  }
+}
 #+end_src
 
 Examples:
@@ -159,7 +180,12 @@ milliseconds.
     others), resolves the newest child process. Other apps return their
     own process.
 
-* Rust
+* Libraries
+
+The same API in four languages. A =Wininfo= object keeps its
+connections to the desktop, so create one and reuse it.
+
+** Rust
 
 #+begin_src rust
 let mut wi = wininfo::Wininfo::new();
@@ -175,7 +201,7 @@ The crate also exposes =list()=, =watch()=, =with_backends()=, and
 =for_host()= with =attach_wayland()= for hosts that dispatch their own
 Wayland connection.
 
-* Python
+** Python
 
 #+begin_src python
 import wininfo
@@ -188,7 +214,7 @@ for w in wininfo.Wininfo().watch():   # now, then on each change
 
 From source: =pip install ./crates/wininfo-python=.
 
-* JavaScript
+** JavaScript
 
 #+begin_src js
 const wininfo = require("@cycatz/wininfo");
@@ -203,7 +229,7 @@ const watcher = new wininfo.Wininfo().watch((w) => {
 From source: =cargo build --release -p wininfo-node=. The addon works in
 Node.js and Bun and includes TypeScript types.
 
-* C
+** C
 
 #+begin_src c
 #include <wininfo.h>
