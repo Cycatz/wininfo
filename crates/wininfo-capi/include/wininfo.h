@@ -3,10 +3,11 @@
  * wininfo Rust crate.
  *
  * Window part: the active window's title, app id, and pid, from
- *   - KDE Plasma (org_kde_plasma_window_management),
+ *   - KDE Plasma (org_kde_plasma_window_management, or KWin D-Bus scripting),
  *   - wlroots compositors: Sway, Hyprland, niri, labwc, Wayfire, river
  *     (zwlr_foreign_toplevel_manager_v1, no pid),
- *   - GNOME, when the "Focused Window D-Bus" extension is installed,
+ *   - GNOME, when the "Focused Window D-Bus" or "Window Calls" extension is
+ *     installed,
  *   - X11 (EWMH properties), on Linux and the BSDs,
  *   - macOS (titles need the Screen Recording permission),
  *   - Windows.
@@ -29,12 +30,28 @@ extern "C" {
 struct wl_display;
 typedef struct wininfo wininfo;
 
+typedef struct wininfo_geometry {
+    int32_t x;
+    int32_t y;
+    uint32_t width;
+    uint32_t height;
+    int valid;           /* 1 when geometry is known, 0 otherwise */
+} wininfo_geometry;
+
 typedef struct wininfo_window {
+    char *id;            /* stable window id, "" when unknown */
     char *title;         /* "" when unknown */
     char *app_id;        /* Wayland app id, or X11 WM_CLASS class */
+    char *app_name;      /* friendly app name, "" when unknown */
     int32_t pid;         /* 0 when unknown (wlroots gives none) */
     const char *backend; /* "kde", "wlr", "gnome", "x11", "macos", "windows" */
     int active;          /* 1 for the active window */
+    wininfo_geometry geometry;
+    char *workspace;     /* workspace name or index, "" when unknown */
+    char *monitor;       /* monitor/output name, "" when unknown */
+    int fullscreen;      /* 1 when fullscreen */
+    int maximized;       /* 1 when maximized */
+    int minimized;       /* 1 when minimized */
 } wininfo_window;
 
 /* Backends, for wininfo_new_with(). */
@@ -49,12 +66,11 @@ enum {
 };
 
 /* Opens its own connections: Wayland (WAYLAND_DISPLAY), the session bus
- * for GNOME, and X11 (DISPLAY) on X11 sessions. Each wininfo_active() call
- * then asks them for updates, so it may block for a few milliseconds.
+ * for KDE/GNOME, and X11 (DISPLAY) on X11 sessions. Each wininfo_active()
+ * call then asks them for updates, so it may block for a few milliseconds.
  *
- * On KDE, KWin only lists windows for programs whose .desktop file says
- *   X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
- * (see data/ in the source). Returns NULL on out of memory. */
+ * A wininfo handle is not thread-safe: use each handle from one thread at
+ * a time. Returns NULL only on an internal error. */
 wininfo *wininfo_new(void);
 
 /* Like wininfo_new(), with only the given backends (WININFO_KDE | ...).
@@ -67,8 +83,8 @@ wininfo *wininfo_new_with(unsigned backends);
  * own on that display, and never reads or blocks on it. The host's reads
  * fill that queue; wininfo_dispatch() and wininfo_active() process it.
  * GNOME and X11 still use their own connections. Linux and the BSDs only;
- * elsewhere wininfo_attach_wayland() returns -1. Returns NULL on out of
- * memory. */
+ * elsewhere wininfo_attach_wayland() returns -1. Returns NULL only on an
+ * internal error. */
 wininfo *wininfo_new_empty(void);
 int wininfo_attach_wayland(wininfo *wi, struct wl_display *display);
 /* Call before the host disconnects the display, or after (the objects are
@@ -114,7 +130,10 @@ void wininfo_free(wininfo *wi);
 typedef struct wininfo_process {
     int32_t pid;
     char *name;    /* short name, e.g. "nvim" */
-    char *command; /* full command line, arguments split by spaces */
+    char *command; /* full command line, arguments joined by spaces */
+    char **argv;   /* argument array of length argc (preserves boundaries) */
+    size_t argc;
+    char *exe;     /* executable path, "" if not readable */
     char *cwd;     /* working folder, "" if not readable */
 } wininfo_process;
 

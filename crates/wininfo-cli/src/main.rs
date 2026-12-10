@@ -1,5 +1,6 @@
 //! wininfo: the active window, and the program in front. See USAGE.
 
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -35,12 +36,28 @@ struct Options {
 }
 
 fn window_json(win: &Window, fg: Option<&wininfo::Process>) -> Value {
+    let geometry = win.geometry.map(|g| {
+        json!({
+            "x": g.x,
+            "y": g.y,
+            "width": g.width,
+            "height": g.height,
+        })
+    });
     let mut v = json!({
+        "id": win.id,
         "backend": win.backend.name(),
         "active": win.active,
         "title": win.title,
         "app_id": win.app_id,
-        "pid": win.pid.unwrap_or(0),
+        "app_name": win.app_name,
+        "pid": win.pid,
+        "geometry": geometry,
+        "workspace": win.workspace,
+        "monitor": win.monitor,
+        "fullscreen": win.fullscreen,
+        "maximized": win.maximized,
+        "minimized": win.minimized,
     });
     if let Some(fg) = fg {
         v["foreground"] = process_json(fg);
@@ -52,7 +69,8 @@ fn process_json(p: &wininfo::Process) -> Value {
     json!({
         "pid": p.pid,
         "name": p.name,
-        "command": p.command.join(" "),
+        "command": p.command,
+        "exe": p.exe.as_ref().map(|e| e.display().to_string()),
         "cwd": p.cwd.as_ref().map(|c| c.display().to_string()).unwrap_or_default(),
     })
 }
@@ -83,31 +101,50 @@ fn render(format: &str, field: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
-fn print_window(win: &Window, opt: &Options) {
-    let fg = if opt.foreground { win.pid.and_then(wininfo::foreground) } else { None };
-    match &opt.format {
-        None => println!("{}", window_json(win, fg.as_ref())),
-        Some(format) => println!(
-            "{}",
-            render(format, |key| {
-                Some(match key {
-                    "title" => win.title.clone(),
-                    "app_id" => win.app_id.clone(),
-                    "pid" => win.pid.unwrap_or(0).to_string(),
-                    "backend" => win.backend.name().to_string(),
-                    "active" => (win.active as u8).to_string(),
-                    "program" => fg.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
-                    "command" => fg.as_ref().map(|p| p.command.join(" ")).unwrap_or_default(),
-                    "cwd" => fg
-                        .as_ref()
-                        .and_then(|p| p.cwd.as_ref())
-                        .map(|c| c.display().to_string())
-                        .unwrap_or_default(),
-                    _ => return None,
-                })
-            })
-        ),
+fn write_line(line: &str) -> bool {
+    let mut out = io::stdout().lock();
+    match writeln!(out, "{line}") {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => false,
+        Err(e) => {
+            eprintln!("wininfo: write error: {e}");
+            false
+        }
     }
+}
+
+fn print_window(win: &Window, opt: &Options) -> bool {
+    let fg = if opt.foreground { win.pid.and_then(wininfo::foreground) } else { None };
+    let line = match &opt.format {
+        None => window_json(win, fg.as_ref()).to_string(),
+        Some(format) => render(format, |key| {
+            Some(match key {
+                "id" => win.id.clone().unwrap_or_default(),
+                "title" => win.title.clone(),
+                "app_id" => win.app_id.clone(),
+                "app_name" => win.app_name.clone().unwrap_or_default(),
+                "pid" => win.pid.unwrap_or(0).to_string(),
+                "backend" => win.backend.name().to_string(),
+                "active" => (win.active as u8).to_string(),
+                "workspace" => win.workspace.clone().unwrap_or_default(),
+                "monitor" => win.monitor.clone().unwrap_or_default(),
+                "program" => fg.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+                "command" => fg.as_ref().map(|p| p.command.join(" ")).unwrap_or_default(),
+                "exe" => fg
+                    .as_ref()
+                    .and_then(|p| p.exe.as_ref())
+                    .map(|e| e.display().to_string())
+                    .unwrap_or_default(),
+                "cwd" => fg
+                    .as_ref()
+                    .and_then(|p| p.cwd.as_ref())
+                    .map(|c| c.display().to_string())
+                    .unwrap_or_default(),
+                _ => return None,
+            })
+        }),
+    };
+    write_line(&line)
 }
 
 fn not_found(wi: &Wininfo, what: &str) -> ExitCode {
@@ -184,22 +221,23 @@ fn main() -> ExitCode {
                 eprintln!("wininfo: cannot read pid {pid}");
                 return ExitCode::from(1);
             };
-            match &opt.format {
-                None => println!("{}", process_json(&fg)),
-                Some(format) => println!(
-                    "{}",
-                    render(format, |key| {
-                        Some(match key {
-                            "pid" => fg.pid.to_string(),
-                            "program" => fg.name.clone(),
-                            "command" => fg.command.join(" "),
-                            "cwd" => fg.cwd.as_ref().map(|c| c.display().to_string()).unwrap_or_default(),
-                            "title" | "app_id" | "backend" | "active" => String::new(),
-                            _ => return None,
-                        })
+            let line = match &opt.format {
+                None => process_json(&fg).to_string(),
+                Some(format) => render(format, |key| {
+                    Some(match key {
+                        "pid" => fg.pid.to_string(),
+                        "program" => fg.name.clone(),
+                        "command" => fg.command.join(" "),
+                        "exe" => fg.exe.as_ref().map(|e| e.display().to_string()).unwrap_or_default(),
+                        "cwd" => fg.cwd.as_ref().map(|c| c.display().to_string()).unwrap_or_default(),
+                        "id" | "title" | "app_id" | "app_name" | "backend" | "active" | "workspace" | "monitor" => {
+                            String::new()
+                        }
+                        _ => return None,
                     })
-                ),
-            }
+                }),
+            };
+            write_line(&line);
             ExitCode::SUCCESS
         }
         "active" => {
@@ -217,7 +255,9 @@ fn main() -> ExitCode {
             match wi.list().filter(|l| !l.is_empty()) {
                 Some(list) => {
                     for win in &list {
-                        print_window(win, &opt);
+                        if !print_window(win, &opt) {
+                            break;
+                        }
                     }
                     ExitCode::SUCCESS
                 }
@@ -226,10 +266,7 @@ fn main() -> ExitCode {
         }
         "watch" => {
             let mut wi = Wininfo::with_backends(backends);
-            wi.watch(interval, |win| {
-                print_window(win, &opt);
-                true
-            });
+            wi.watch(interval, |win| print_window(win, &opt));
             ExitCode::SUCCESS
         }
         _ => usage_error(),

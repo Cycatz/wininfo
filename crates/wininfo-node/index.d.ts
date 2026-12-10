@@ -1,15 +1,31 @@
+export interface Geometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface Window {
+  id?: string;
   title: string;
   appId: string;
+  appName?: string;
   pid?: number;
   backend: string;
   active: boolean;
+  geometry?: Geometry;
+  workspace?: string;
+  monitor?: string;
+  fullscreen: boolean;
+  maximized: boolean;
+  minimized: boolean;
 }
 
 export interface Process {
   pid: number;
   name: string;
   command: string[];
+  exe?: string;
   cwd?: string;
 }
 

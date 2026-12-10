@@ -10,6 +10,6 @@
 Keep a `Wininfo()` for repeated calls, `list()`, and `watch()`.
 """
 
-from ._wininfo import Process, Watch, Window, Wininfo, __version__, active, foreground, process
+from ._wininfo import Geometry, Process, Watch, Window, Wininfo, __version__, active, foreground, process
 
-__all__ = ["Process", "Watch", "Window", "Wininfo", "__version__", "active", "foreground", "process"]
+__all__ = ["Geometry", "Process", "Watch", "Window", "Wininfo", "__version__", "active", "foreground", "process"]

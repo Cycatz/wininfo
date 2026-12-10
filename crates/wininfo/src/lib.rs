@@ -109,17 +109,36 @@ impl FromIterator<Backend> for Backends {
     }
 }
 
+/// Window position and size in desktop coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// A window, as one backend sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
+    /// Stable backend-specific window identifier, when available.
+    pub id: Option<String>,
     /// "" when unknown.
     pub title: String,
     /// The Wayland app id, or the X11 / GNOME WM class.
     pub app_id: String,
+    /// Friendly display name (e.g. from `.desktop` Name or macOS localizedName).
+    pub app_name: Option<String>,
     /// None when the backend gives none (wlroots).
     pub pid: Option<u32>,
     pub backend: Backend,
     pub active: bool,
+    pub geometry: Option<Geometry>,
+    pub workspace: Option<String>,
+    pub monitor: Option<String>,
+    pub fullscreen: bool,
+    pub maximized: bool,
+    pub minimized: bool,
 }
 
 /// A process: for a window's pid, see [`foreground`].
@@ -130,6 +149,8 @@ pub struct Process {
     pub name: String,
     /// The command line, one item per argument.
     pub command: Vec<String>,
+    /// The executable path, None if it cannot be read.
+    pub exe: Option<PathBuf>,
     /// The working folder, None if it cannot be read.
     pub cwd: Option<PathBuf>,
 }
@@ -226,28 +247,21 @@ impl Wininfo {
     /// Calls `f` with the active window now and each time it changes
     /// (another window, or a new title), until `f` returns false. Wayland
     /// wakes on its own events; other backends are asked every `interval`.
-    pub fn watch(&mut self, interval: Duration, mut f: impl FnMut(&Window) -> bool) {
-        let mut last: Option<Window> = None;
-        loop {
-            if let Some(now) = self.active()
-                && last.as_ref() != Some(&now)
-            {
-                if !f(&now) {
-                    return;
-                }
-                last = Some(now);
-            }
-            self.wait(interval);
-        }
+    pub fn watch(&mut self, interval: Duration, f: impl FnMut(&Window) -> bool) {
+        watch_loop(self, interval, Wininfo::active, Wininfo::wait, f);
     }
 
     /// Blocks until a backend has news (Wayland events), or `timeout`
-    /// passes. For writing a watch loop of your own; see [`Wininfo::watch`].
-    pub fn wait(&mut self, timeout: Duration) {
+    /// passes. Returns true if woken early by an event, false on timeout.
+    /// For writing a watch loop of your own; see [`Wininfo::watch`].
+    pub fn wait(&mut self, timeout: Duration) -> bool {
         #[cfg(has_platform)]
-        self.inner.wait(timeout);
+        return self.inner.wait(timeout);
         #[cfg(not(has_platform))]
-        std::thread::sleep(timeout);
+        {
+            std::thread::sleep(timeout);
+            false
+        }
     }
 
     /// The backends that answered so far, for diagnostics.
@@ -262,5 +276,88 @@ impl Wininfo {
 impl Default for Wininfo {
     fn default() -> Self {
         Wininfo::new()
+    }
+}
+
+fn watch_loop<S>(
+    state: &mut S,
+    interval: Duration,
+    mut poll_active: impl FnMut(&mut S) -> Option<Window>,
+    mut wait: impl FnMut(&mut S, Duration) -> bool,
+    mut on_change: impl FnMut(&Window) -> bool,
+) {
+    let mut last: Option<Window> = None;
+    loop {
+        if let Some(now) = poll_active(state)
+            && last.as_ref() != Some(&now)
+        {
+            if !on_change(&now) {
+                return;
+            }
+            last = Some(now);
+        }
+        let _ = wait(state, interval);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn win(app_id: &str, title: &str) -> Window {
+        Window {
+            id: Some("1".to_string()),
+            title: title.to_string(),
+            app_id: app_id.to_string(),
+            app_name: None,
+            pid: Some(42),
+            backend: Backend::Kde,
+            active: true,
+            geometry: None,
+            workspace: None,
+            monitor: None,
+            fullscreen: false,
+            maximized: false,
+            minimized: false,
+        }
+    }
+
+    #[test]
+    fn watch_deduplicates_and_stops_on_false() {
+        let mut seq = vec![
+            Some(win("kitty", "a")),
+            Some(win("kitty", "a")), // duplicate, skipped
+            None,                    // transient None, skipped
+            Some(win("kitty", "b")), // title change, emitted
+            Some(win("firefox", "b")),
+            Some(win("kitty", "c")), // never reached
+        ]
+        .into_iter();
+        let mut seen = Vec::new();
+        let mut waits = 0;
+
+        watch_loop(
+            &mut seq,
+            Duration::from_millis(100),
+            |s| s.next().flatten(),
+            |_, _| {
+                waits += 1;
+                true
+            },
+            |w| {
+                seen.push((w.app_id.clone(), w.title.clone()));
+                seen.len() < 3
+            },
+        );
+
+        assert_eq!(
+            seen,
+            vec![
+                ("kitty".into(), "a".into()),
+                ("kitty".into(), "b".into()),
+                ("firefox".into(), "b".into()),
+            ]
+        );
+        assert_eq!(waits, 4);
     }
 }

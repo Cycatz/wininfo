@@ -8,6 +8,7 @@
 //!
 //! Without either, this backend finds nothing.
 
+use serde::Deserialize;
 use zbus::blocking::Connection;
 
 use crate::{Backend, Window};
@@ -49,91 +50,65 @@ impl Gnome {
             return Some(win);
         }
         let list = self.call(WINDOW_CALLS)?;
-        objects(&list).into_iter().filter_map(parse_object).find(|w| w.active)
+        parse_list(&list).into_iter().find(|w| w.active)
     }
 
     pub fn list(&mut self) -> Option<Vec<Window>> {
         if let Some(list) = self.call(WINDOW_CALLS) {
-            return Some(objects(&list).into_iter().filter_map(parse_object).collect());
+            return Some(parse_list(&list));
         }
         // Only Focused Window D-Bus: the list is the active window.
         self.active().map(|w| vec![w])
     }
 }
 
-/// The flat `{...}` objects in Window Calls' JSON array. Their fields are
-/// plain values, so objects never nest.
-fn objects(list: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = list;
-    while let Some(start) = rest.find('{') {
-        let Some(len) = rest[start..].find('}') else { break };
-        out.push(&rest[start..=start + len]);
-        rest = &rest[start + len + 1..];
+#[derive(Deserialize)]
+struct GnomeWindow {
+    #[serde(default)]
+    id: Option<i64>,
+    title: Option<String>,
+    #[serde(default)]
+    wm_class: Option<String>,
+    #[serde(default)]
+    pid: Option<i64>,
+    #[serde(default)]
+    focus: Option<bool>,
+    #[serde(default)]
+    workspace: Option<i64>,
+}
+
+impl GnomeWindow {
+    fn into_window(self) -> Option<Window> {
+        let title = self.title?;
+        Some(Window {
+            id: self.id.map(|i| i.to_string()),
+            title,
+            app_id: self.wm_class.unwrap_or_default(),
+            app_name: None,
+            pid: self.pid.filter(|&p| p > 0).map(|p| p as u32),
+            backend: Backend::Gnome,
+            // Focused Window D-Bus omits `focus` and only returns the focused window.
+            active: self.focus.unwrap_or(true),
+            geometry: None,
+            workspace: self.workspace.map(|w| w.to_string()),
+            monitor: None,
+            fullscreen: false,
+            maximized: false,
+            minimized: false,
+        })
     }
-    out
 }
 
 fn parse_object(json: &str) -> Option<Window> {
-    let title = json_string(json, "title")?;
-    Some(Window {
-        title,
-        app_id: json_string(json, "wm_class").unwrap_or_default(),
-        pid: json_number(json, "pid").filter(|&p| p > 0).map(|p| p as u32),
-        backend: Backend::Gnome,
-        // Focused Window D-Bus only ever returns the focused window.
-        active: value_start(json, "focus").is_none_or(|v| v.starts_with("true")),
-    })
+    serde_json::from_str::<GnomeWindow>(json).ok()?.into_window()
 }
 
-/// Where the value of "key" starts in a flat JSON object.
-fn value_start<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let quoted = format!("\"{key}\"");
-    let at = json.find(&quoted)? + quoted.len();
-    Some(json[at..].trim_start_matches([' ', ':']))
-}
-
-fn json_number(json: &str, key: &str) -> Option<i64> {
-    let v = value_start(json, key)?;
-    let end = v.find(|c: char| !(c == '-' || c.is_ascii_digit())).unwrap_or(v.len());
-    v[..end].parse().ok()
-}
-
-fn json_string(json: &str, key: &str) -> Option<String> {
-    let v = value_start(json, key)?.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = v.chars();
-    let mut pending_high: Option<u32> = None;
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    let hex: String = chars.by_ref().take(4).collect();
-                    let unit = u32::from_str_radix(&hex, 16).ok()?;
-                    if (0xD800..0xDC00).contains(&unit) {
-                        pending_high = Some(unit);
-                        continue;
-                    }
-                    let code = match pending_high.take() {
-                        Some(high) if (0xDC00..0xE000).contains(&unit) => {
-                            0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00)
-                        }
-                        _ => unit,
-                    };
-                    out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
-                }
-                other => out.push(other), // \" \\ \/
-            },
-            c => out.push(c),
-        }
-    }
-    None
+fn parse_list(json: &str) -> Vec<Window> {
+    serde_json::from_str::<Vec<GnomeWindow>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(GnomeWindow::into_window)
+        .collect()
 }
 
 #[cfg(test)]
@@ -151,11 +126,47 @@ mod tests {
     }
 
     #[test]
-    fn window_calls_list() {
-        let list = r#"[{"title":"a","wm_class":"A","pid":1,"focus":false},{"title":"b","wm_class":"B","pid":2,"focus":true}]"#;
-        let wins: Vec<Window> = objects(list).into_iter().filter_map(parse_object).collect();
+    fn window_calls_list_with_braces_and_key_names() {
+        let list = r#"[{"title":"fn main() {} \"focus\":true \"pid\":999","wm_class":"A","pid":1,"focus":false},{"title":"b","wm_class":"B","pid":2,"focus":true}]"#;
+        let wins = parse_list(list);
         assert_eq!(wins.len(), 2);
+        assert_eq!(wins[0].title, "fn main() {} \"focus\":true \"pid\":999");
+        assert_eq!(wins[0].pid, Some(1));
         assert!(!wins[0].active);
         assert!(wins[1].active && wins[1].title == "b");
+    }
+
+    #[test]
+    fn fuzz_malformed_json_never_panics() {
+        let corpus = [
+            "",
+            "{",
+            "}",
+            "[]",
+            "[{}]",
+            "null",
+            r#"{"title":null,"wm_class":123,"pid":"bad","focus":"yes"}"#,
+            r#"{"title":"a","pid":-5}"#,
+            r#"{"title":"a","pid":99999999999999999999999}"#,
+            r#"[{"title":"\"{}\":[]","wm_class":null,"pid":0,"focus":true},"#,
+            r#"{"title":"\uD800\uZZZZ"}"#,
+        ];
+        for input in corpus {
+            let _ = parse_object(input);
+            let _ = parse_list(input);
+        }
+        // Deterministic mutation fuzzing across arbitrary ASCII/UTF-8 slices.
+        let mut state: u64 = 0x5eed_cafe_1234_5678;
+        let alphabet = b"{}[]\":,0123456789-truefalsenull\\ \n\t\"title\"\"focus\"\"pid\"";
+        for _ in 0..250 {
+            let len = (state % 96) as usize;
+            let mut s = String::with_capacity(len);
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                s.push(alphabet[(state >> 32) as usize % alphabet.len()] as char);
+            }
+            let _ = parse_object(&s);
+            let _ = parse_list(&s);
+        }
     }
 }

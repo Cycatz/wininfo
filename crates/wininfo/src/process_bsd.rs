@@ -217,7 +217,32 @@ pub fn all() -> HashMap<u32, Stat> {
     entries().into_iter().map(|(pid, stat, _)| (pid, stat)).collect()
 }
 
+fn exe(pid: u32, cmd: &[String]) -> Option<PathBuf> {
+    #[cfg(target_os = "freebsd")]
+    {
+        let mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PATHNAME, pid as c_int];
+        if let Some(raw) = sysctl(&mib)
+            && let Ok(cstr) = std::ffi::CStr::from_bytes_until_nul(&raw)
+        {
+            let s = cstr.to_string_lossy().into_owned();
+            if !s.is_empty() {
+                return Some(PathBuf::from(s));
+            }
+        }
+    }
+    #[cfg(target_os = "netbsd")]
+    {
+        if let Ok(p) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+            return Some(p);
+        }
+    }
+    let _ = pid;
+    cmd.first().filter(|s| s.starts_with('/')).map(PathBuf::from)
+}
+
 pub fn process(pid: u32) -> Option<Process> {
     let name = entries().into_iter().find(|(p, ..)| *p == pid)?.2;
-    Some(Process { pid, name, command: command(pid), cwd: cwd(pid) })
+    let cmd = command(pid);
+    let exe_path = exe(pid, &cmd);
+    Some(Process { pid, name, command: cmd, exe: exe_path, cwd: cwd(pid) })
 }

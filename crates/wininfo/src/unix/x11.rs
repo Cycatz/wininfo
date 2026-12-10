@@ -6,7 +6,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, Window as XWindow};
 use x11rb::rust_connection::RustConnection;
 
-use crate::{Backend, Window};
+use crate::{Backend, Geometry, Window};
 
 #[derive(Default)]
 pub(crate) struct X11 {
@@ -29,7 +29,7 @@ impl X11 {
     pub fn active(&mut self) -> Option<Window> {
         let (conn, root) = self.conn()?;
         let active = active_window(conn, *root)?;
-        let mut win = describe(conn, active);
+        let mut win = describe(conn, *root, active);
         win.active = true;
         Some(win)
     }
@@ -41,7 +41,7 @@ impl X11 {
         Some(
             values32(&clients)
                 .map(|id| {
-                    let mut win = describe(conn, id);
+                    let mut win = describe(conn, *root, id);
                     win.active = Some(id) == active;
                     win
                 })
@@ -68,7 +68,7 @@ fn active_window(conn: &RustConnection, root: XWindow) -> Option<XWindow> {
     values32(&value).next().filter(|&w| w != 0)
 }
 
-fn describe(conn: &RustConnection, window: XWindow) -> Window {
+fn describe(conn: &RustConnection, root: XWindow, window: XWindow) -> Window {
     let utf8 = atom(conn, b"UTF8_STRING");
     let title = atom(conn, b"_NET_WM_NAME")
         .zip(utf8)
@@ -87,5 +87,40 @@ fn describe(conn: &RustConnection, window: XWindow) -> Window {
         .and_then(|a| property(conn, window, a, AtomEnum::CARDINAL.into()))
         .and_then(|v| values32(&v).next())
         .filter(|&p| p > 0);
-    Window { title, app_id, pid, backend: Backend::X11, active: false }
+    let geometry = conn.get_geometry(window).ok().and_then(|c| c.reply().ok()).map(|g| {
+        let (x, y) = conn
+            .translate_coordinates(window, root, 0, 0)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map_or((g.x as i32, g.y as i32), |t| (t.dst_x as i32, t.dst_y as i32));
+        Geometry { x, y, width: g.width as u32, height: g.height as u32 }
+    });
+    let workspace = atom(conn, b"_NET_WM_DESKTOP")
+        .and_then(|a| property(conn, window, a, AtomEnum::CARDINAL.into()))
+        .and_then(|v| values32(&v).next())
+        .filter(|&d| d != u32::MAX)
+        .map(|d| d.to_string());
+    let states: Vec<Atom> = atom(conn, b"_NET_WM_STATE")
+        .and_then(|a| property(conn, window, a, AtomEnum::ATOM.into()))
+        .map(|v| values32(&v).collect())
+        .unwrap_or_default();
+    let has_state = |name: &[u8]| atom(conn, name).is_some_and(|a| states.contains(&a));
+    let fullscreen = has_state(b"_NET_WM_STATE_FULLSCREEN");
+    let maximized = has_state(b"_NET_WM_STATE_MAXIMIZED_HORZ") || has_state(b"_NET_WM_STATE_MAXIMIZED_VERT");
+    let minimized = has_state(b"_NET_WM_STATE_HIDDEN");
+    Window {
+        id: Some(format!("0x{window:x}")),
+        title,
+        app_id,
+        app_name: None,
+        pid,
+        backend: Backend::X11,
+        active: false,
+        geometry,
+        workspace,
+        monitor: None,
+        fullscreen,
+        maximized,
+        minimized,
+    }
 }

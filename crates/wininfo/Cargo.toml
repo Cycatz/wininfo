@@ -10,7 +10,9 @@ repository.workspace = true
 libc = "0.2.191"
 
 [target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
-wayland-backend = { version = "0.3.17", features = ["client_system"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
 wayland-client = "0.31.15"
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }

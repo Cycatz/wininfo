@@ -1,0 +1,83 @@
+name: Release Node
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            lib: libwininfo_node.so
+            out: wininfo.linux-x64-gnu.node
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            lib: libwininfo_node.so
+            out: wininfo.linux-arm64-gnu.node
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            lib: libwininfo_node.dylib
+            out: wininfo.darwin-arm64.node
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+            lib: libwininfo_node.dylib
+            out: wininfo.darwin-x64.node
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            lib: wininfo_node.dll
+            out: wininfo.win32-x64-msvc.node
+          - runner: windows-latest
+            target: aarch64-pc-windows-msvc
+            lib: wininfo_node.dll
+            out: wininfo.win32-arm64-msvc.node
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build addon
+        run: cargo build --release --locked -p wininfo-node --target ${{ matrix.target }}
+      - name: Stage .node binary
+        shell: bash
+        run: |
+          mkdir -p dist-node
+          cp "target/${{ matrix.target }}/release/${{ matrix.lib }}" "dist-node/${{ matrix.out }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-${{ matrix.target }}
+          path: dist-node/${{ matrix.out }}
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+      - uses: actions/download-artifact@v4
+        with:
+          path: crates/wininfo-node
+          merge-multiple: true
+      - name: Publish to npm
+        working-directory: crates/wininfo-node
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # Uses trusted publishing when npm has it set up, else the token.
+        run: npm publish --access public

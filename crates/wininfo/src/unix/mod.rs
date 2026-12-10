@@ -6,6 +6,8 @@ mod kwin_dbus;
 mod wayland;
 mod x11;
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::{Backend, Backends, Window};
@@ -19,6 +21,7 @@ pub(crate) struct Unix {
     gnome: gnome::Gnome,
     x11: x11::X11,
     seen: Vec<Backend>,
+    app_names: HashMap<String, Option<String>>,
 }
 
 fn env_has(name: &str) -> bool {
@@ -52,6 +55,7 @@ impl Unix {
             gnome: gnome::Gnome::default(),
             x11: x11::X11::default(),
             seen: Vec::new(),
+            app_names: HashMap::new(),
         };
         let wants_wayland = backends.contains(Backend::Kde) || backends.contains(Backend::Wlr);
         if connect
@@ -115,18 +119,30 @@ impl Unix {
         }
     }
 
+    fn enrich(&mut self, win: &mut Window) {
+        if win.app_name.is_none() && !win.app_id.is_empty() {
+            let name = self
+                .app_names
+                .entry(win.app_id.clone())
+                .or_insert_with(|| lookup_desktop_name(&win.app_id))
+                .clone();
+            win.app_name = name;
+        }
+    }
+
     pub fn active(&mut self) -> Option<Window> {
         for w in &mut self.waylands {
             w.refresh();
         }
-        let found = self
+        let mut found = self
             .waylands
             .iter()
             .find_map(|w| w.active())
             .or_else(|| self.use_kwin_dbus().then(|| self.kwin_dbus.active()).flatten())
             .or_else(|| self.use_gnome().then(|| self.gnome.active()).flatten())
             .or_else(|| self.use_x11().then(|| self.x11.active()).flatten());
-        if let Some(win) = &found {
+        if let Some(win) = &mut found {
+            self.enrich(win);
             self.note(win.backend);
         }
         found
@@ -136,7 +152,7 @@ impl Unix {
         for w in &mut self.waylands {
             w.refresh();
         }
-        let found = if self.has_wayland_backend() {
+        let mut found = if self.has_wayland_backend() {
             Some(self.waylands.iter().flat_map(|w| w.list()).collect())
         } else if self.use_kwin_dbus() {
             self.kwin_dbus.list()
@@ -147,21 +163,70 @@ impl Unix {
         } else {
             None
         };
-        if let Some(first) = found.as_ref().and_then(|l: &Vec<Window>| l.first()) {
-            self.note(first.backend);
+        if let Some(list) = &mut found {
+            for win in list.iter_mut() {
+                self.enrich(win);
+            }
+            if let Some(first) = list.first() {
+                self.note(first.backend);
+            }
         }
         found
     }
 
-    pub fn wait(&mut self, interval: Duration) {
+    pub fn wait(&mut self, interval: Duration) -> bool {
         if let Some(w) = self.waylands.iter_mut().find(|w| w.owned() && w.has_backend()) {
-            w.wait(interval);
+            w.wait(interval)
         } else {
             std::thread::sleep(interval);
+            false
         }
     }
 
     pub fn seen(&self) -> Vec<Backend> {
         self.seen.clone()
     }
+}
+
+/// Reads `Name=` from the matching `.desktop` file for `app_id` in XDG application directories.
+fn lookup_desktop_name(app_id: &str) -> Option<String> {
+    let mut dirs = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        dirs.push(PathBuf::from(xdg).join("applications"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".local/share/applications"));
+    }
+    if let Some(xdg_dirs) = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()) {
+        for d in std::env::split_paths(&xdg_dirs) {
+            dirs.push(d.join("applications"));
+        }
+    } else {
+        dirs.push(PathBuf::from("/usr/local/share/applications"));
+        dirs.push(PathBuf::from("/usr/share/applications"));
+    }
+
+    let base = app_id.strip_suffix(".desktop").unwrap_or(app_id);
+    let lower = base.to_ascii_lowercase();
+    let candidates = if lower == base { vec![format!("{base}.desktop")] } else { vec![format!("{base}.desktop"), format!("{lower}.desktop")] };
+
+    for dir in dirs {
+        for file in &candidates {
+            let Ok(text) = std::fs::read_to_string(dir.join(file)) else { continue };
+            let mut in_entry = false;
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with('[') {
+                    in_entry = line == "[Desktop Entry]";
+                } else if in_entry
+                    && let Some(val) = line.strip_prefix("Name=")
+                {
+                    let name = val.trim();
+                    if !name.is_empty() {
+                        return Some(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
 }

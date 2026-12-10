@@ -10,36 +10,69 @@ use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
 use wininfo_core as core;
 
+/// Window position and size in desktop coordinates.
+#[napi(object)]
+#[derive(Clone, Copy)]
+pub struct Geometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl From<core::Geometry> for Geometry {
+    fn from(g: core::Geometry) -> Self {
+        Geometry { x: g.x, y: g.y, width: g.width, height: g.height }
+    }
+}
+
 /// A window, as one backend sees it.
 #[napi(object)]
 #[derive(Clone)]
 pub struct Window {
+    pub id: Option<String>,
     pub title: String,
     pub app_id: String,
+    pub app_name: Option<String>,
     pub pid: Option<u32>,
     pub backend: String,
     pub active: bool,
+    pub geometry: Option<Geometry>,
+    pub workspace: Option<String>,
+    pub monitor: Option<String>,
+    pub fullscreen: bool,
+    pub maximized: bool,
+    pub minimized: bool,
 }
 
 impl From<core::Window> for Window {
     fn from(w: core::Window) -> Self {
         Window {
+            id: w.id,
             title: w.title,
             app_id: w.app_id,
+            app_name: w.app_name,
             pid: w.pid,
             backend: w.backend.name().to_string(),
             active: w.active,
+            geometry: w.geometry.map(Geometry::from),
+            workspace: w.workspace,
+            monitor: w.monitor,
+            fullscreen: w.fullscreen,
+            maximized: w.maximized,
+            minimized: w.minimized,
         }
     }
 }
 
-/// A process: its name, command line, and working folder.
+/// A process: its name, command line, executable path, and working folder.
 #[napi(object)]
 #[derive(Clone)]
 pub struct Process {
     pub pid: u32,
     pub name: String,
     pub command: Vec<String>,
+    pub exe: Option<String>,
     pub cwd: Option<String>,
 }
 
@@ -49,6 +82,7 @@ impl From<core::Process> for Process {
             pid: p.pid,
             name: p.name,
             command: p.command,
+            exe: p.exe.map(|e| e.to_string_lossy().into_owned()),
             cwd: p.cwd.map(|c| c.to_string_lossy().into_owned()),
         }
     }
@@ -86,12 +120,6 @@ impl Watcher {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
-    }
-}
-
-impl Drop for Watcher {
-    fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::Relaxed);
     }
 }
 
@@ -158,10 +186,12 @@ impl Wininfo {
             };
             let step = interval.min(Duration::from_millis(200));
             let mut waited = Duration::ZERO;
+            let mut check_now = true;
             let mut last: Option<core::Window> = None;
 
             while !stop.load(Ordering::Relaxed) {
-                if waited.is_zero() || waited >= interval {
+                if check_now || waited >= interval {
+                    check_now = false;
                     waited = Duration::ZERO;
                     if let Some(now) = wi.active()
                         && last.as_ref() != Some(&now)
@@ -176,8 +206,11 @@ impl Wininfo {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                wi.wait(step);
-                waited += step;
+                if wi.wait(step) {
+                    check_now = true;
+                } else {
+                    waited += step;
+                }
             }
         });
 

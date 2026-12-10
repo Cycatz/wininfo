@@ -17,12 +17,29 @@ pub struct wininfo {
 }
 
 #[repr(C)]
+pub struct wininfo_geometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub valid: c_int,
+}
+
+#[repr(C)]
 pub struct wininfo_window {
+    pub id: *mut c_char,
     pub title: *mut c_char,
     pub app_id: *mut c_char,
+    pub app_name: *mut c_char,
     pub pid: i32,
     pub backend: *const c_char,
     pub active: c_int,
+    pub geometry: wininfo_geometry,
+    pub workspace: *mut c_char,
+    pub monitor: *mut c_char,
+    pub fullscreen: c_int,
+    pub maximized: c_int,
+    pub minimized: c_int,
 }
 
 #[repr(C)]
@@ -30,6 +47,9 @@ pub struct wininfo_process {
     pub pid: i32,
     pub name: *mut c_char,
     pub command: *mut c_char,
+    pub argv: *mut *mut c_char,
+    pub argc: usize,
+    pub exe: *mut c_char,
     pub cwd: *mut c_char,
 }
 
@@ -75,17 +95,43 @@ fn backend_name(b: Backend) -> *const c_char {
 }
 
 fn to_c(w: &Window) -> wininfo_window {
+    let geometry = match w.geometry {
+        Some(g) => wininfo_geometry { x: g.x, y: g.y, width: g.width, height: g.height, valid: 1 },
+        None => wininfo_geometry { x: 0, y: 0, width: 0, height: 0, valid: 0 },
+    };
     wininfo_window {
+        id: c_string(w.id.as_deref().unwrap_or("")),
         title: c_string(&w.title),
         app_id: c_string(&w.app_id),
+        app_name: c_string(w.app_name.as_deref().unwrap_or("")),
         pid: w.pid.map_or(0, |p| p as i32),
         backend: backend_name(w.backend),
         active: w.active as c_int,
+        geometry,
+        workspace: c_string(w.workspace.as_deref().unwrap_or("")),
+        monitor: c_string(w.monitor.as_deref().unwrap_or("")),
+        fullscreen: w.fullscreen as c_int,
+        maximized: w.maximized as c_int,
+        minimized: w.minimized as c_int,
     }
 }
 
 fn empty_window() -> wininfo_window {
-    wininfo_window { title: ptr::null_mut(), app_id: ptr::null_mut(), pid: 0, backend: ptr::null(), active: 0 }
+    wininfo_window {
+        id: ptr::null_mut(),
+        title: ptr::null_mut(),
+        app_id: ptr::null_mut(),
+        app_name: ptr::null_mut(),
+        pid: 0,
+        backend: ptr::null(),
+        active: 0,
+        geometry: wininfo_geometry { x: 0, y: 0, width: 0, height: 0, valid: 0 },
+        workspace: ptr::null_mut(),
+        monitor: ptr::null_mut(),
+        fullscreen: 0,
+        maximized: 0,
+        minimized: 0,
+    }
 }
 
 fn boxed(inner: Wininfo) -> *mut wininfo {
@@ -163,8 +209,12 @@ pub unsafe extern "C" fn wininfo_window_clear(window: *mut wininfo_window) {
     // SAFETY: a window filled by this library, or zeroed.
     let Some(w) = (unsafe { window.as_mut() }) else { return };
     unsafe {
+        free_string(&mut w.id);
         free_string(&mut w.title);
         free_string(&mut w.app_id);
+        free_string(&mut w.app_name);
+        free_string(&mut w.workspace);
+        free_string(&mut w.monitor);
     }
     w.backend = ptr::null();
 }
@@ -245,10 +295,16 @@ pub unsafe extern "C" fn wininfo_free(wi: *mut wininfo) {
 fn fill(out: &mut wininfo_process, p: Option<Process>) -> c_int {
     match p {
         Some(p) => {
+            let argv_slice: Box<[*mut c_char]> = p.command.iter().map(|a| c_string(a)).collect();
+            let argc = argv_slice.len();
+            let argv = if argc > 0 { Box::into_raw(argv_slice).cast() } else { ptr::null_mut() };
             *out = wininfo_process {
                 pid: p.pid as i32,
                 name: c_string(&p.name),
                 command: c_string(&p.command.join(" ")),
+                argv,
+                argc,
+                exe: c_string(&p.exe.map(|e| e.display().to_string()).unwrap_or_default()),
                 cwd: c_string(&p.cwd.map(|c| c.display().to_string()).unwrap_or_default()),
             };
             0
@@ -258,7 +314,15 @@ fn fill(out: &mut wininfo_process, p: Option<Process>) -> c_int {
 }
 
 fn empty_process() -> wininfo_process {
-    wininfo_process { pid: 0, name: ptr::null_mut(), command: ptr::null_mut(), cwd: ptr::null_mut() }
+    wininfo_process {
+        pid: 0,
+        name: ptr::null_mut(),
+        command: ptr::null_mut(),
+        argv: ptr::null_mut(),
+        argc: 0,
+        exe: ptr::null_mut(),
+        cwd: ptr::null_mut(),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -290,6 +354,15 @@ pub unsafe extern "C" fn wininfo_process_clear(process: *mut wininfo_process) {
     unsafe {
         free_string(&mut p.name);
         free_string(&mut p.command);
+        if !p.argv.is_null() {
+            let mut slice = Box::from_raw(ptr::slice_from_raw_parts_mut(p.argv, p.argc));
+            for arg in slice.iter_mut() {
+                free_string(arg);
+            }
+            p.argv = ptr::null_mut();
+            p.argc = 0;
+        }
+        free_string(&mut p.exe);
         free_string(&mut p.cwd);
     }
 }

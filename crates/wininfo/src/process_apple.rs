@@ -102,6 +102,13 @@ fn cwd(pid: u32) -> Option<PathBuf> {
     (!bytes.is_empty()).then(|| PathBuf::from(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+fn exe(pid: u32) -> Option<PathBuf> {
+    let mut buf = [0u8; 4096];
+    // SAFETY: buf holds 4096 bytes.
+    let len = unsafe { libc::proc_pidpath(pid as c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (len > 0).then(|| PathBuf::from(String::from_utf8_lossy(&buf[..len as usize]).into_owned()))
+}
+
 pub fn process(pid: u32) -> Option<Process> {
     let mut buf = [0u8; 256];
     // SAFETY: buf holds 256 bytes.
@@ -113,5 +120,5 @@ pub fn process(pid: u32) -> Option<Process> {
         let info = bsdinfo(pid)?;
         info.pbi_comm.iter().take_while(|&&c| c != 0).map(|&c| c as u8 as char).collect()
     };
-    Some(Process { pid, name, command: command(pid), cwd: cwd(pid) })
+    Some(Process { pid, name, command: command(pid), exe: exe(pid), cwd: cwd(pid) })
 }

@@ -6,7 +6,7 @@ use std::os::fd::AsFd;
 use std::time::Duration;
 
 use wayland_backend::client::{Backend as WlBackend, ObjectId};
-use wayland_client::protocol::wl_registry;
+use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
 use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window, org_kde_plasma_window_management,
@@ -15,7 +15,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1, zwlr_foreign_toplevel_manager_v1,
 };
 
-use crate::{Backend, Backends, Window};
+use crate::{Backend, Backends, Geometry, Window};
 
 /// window_with_uuid needs version 13; 17 is what fcitx itself binds.
 const KDE_MIN: u32 = 13;
@@ -24,10 +24,17 @@ const WLR_MAX: u32 = 3;
 
 #[derive(Default)]
 struct Win {
+    id: Option<String>,
     title: String,
     app_id: String,
     pid: Option<u32>,
     active: bool,
+    geometry: Option<Geometry>,
+    workspace: Option<String>,
+    monitor: Option<String>,
+    fullscreen: bool,
+    maximized: bool,
+    minimized: bool,
 }
 
 struct State {
@@ -36,6 +43,8 @@ struct State {
     wlr: Option<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1>,
     /// Keyed by the window object; the backend says which protocol.
     windows: HashMap<ObjectId, (Backend, Win)>,
+    /// wl_output object id -> output name (for wlroots monitor reporting).
+    outputs: HashMap<ObjectId, String>,
 }
 
 pub(crate) struct WaylandConn {
@@ -45,6 +54,8 @@ pub(crate) struct WaylandConn {
     /// We connected: we may read the socket and block. A host's connection
     /// is only dispatched, never read, so the host's events are not held up.
     owned: bool,
+    /// Set if the compositor disconnects so `wait` sleeps instead of spinning.
+    dead: bool,
 }
 
 impl WaylandConn {
@@ -75,8 +86,9 @@ impl WaylandConn {
         WaylandConn {
             conn,
             queue,
-            state: State { backends, kde: None, wlr: None, windows: HashMap::new() },
+            state: State { backends, kde: None, wlr: None, windows: HashMap::new(), outputs: HashMap::new() },
             owned,
+            dead: false,
         }
     }
 
@@ -88,32 +100,58 @@ impl WaylandConn {
         self.owned
     }
 
+    fn mark_dead(&mut self) {
+        self.dead = true;
+        self.state.windows.clear();
+    }
+
     pub fn has_backend(&self) -> bool {
-        self.state.kde.is_some() || self.state.wlr.is_some()
+        !self.dead && (self.state.kde.is_some() || self.state.wlr.is_some())
     }
 
     /// Applies events already read, without blocking.
     pub fn dispatch(&mut self) {
+        if self.dead {
+            return;
+        }
         let _ = self.queue.dispatch_pending(&mut self.state);
-        let _ = self.conn.flush();
+        if self.conn.flush().is_err() {
+            self.mark_dead();
+        }
     }
 
     /// Our own connection: ask the compositor now (new windows first, then
     /// their details). A host's: apply what the host has read.
     pub fn refresh(&mut self) {
+        if self.dead {
+            return;
+        }
         if self.owned {
-            let _ = self.queue.roundtrip(&mut self.state);
-            let _ = self.queue.roundtrip(&mut self.state);
+            if self.queue.roundtrip(&mut self.state).is_err()
+                || self.queue.roundtrip(&mut self.state).is_err()
+            {
+                self.mark_dead();
+            }
         } else {
             self.dispatch();
         }
     }
 
     /// Blocks until the compositor sends something, or `timeout` passes.
-    pub fn wait(&mut self, timeout: Duration) {
-        let _ = self.conn.flush();
+    /// Returns true if Wayland events woke it, false on timeout or disconnect.
+    pub fn wait(&mut self, timeout: Duration) -> bool {
+        if self.dead {
+            std::thread::sleep(timeout);
+            return false;
+        }
+        if self.conn.flush().is_err() {
+            self.mark_dead();
+            std::thread::sleep(timeout);
+            return false;
+        }
         let Some(guard) = self.queue.prepare_read() else {
-            return; // events are already waiting
+            let _ = self.queue.dispatch_pending(&mut self.state);
+            return true;
         };
         let fd = guard.connection_fd();
         let mut pfd = libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(&fd.as_fd()), events: libc::POLLIN, revents: 0 };
@@ -121,26 +159,53 @@ impl WaylandConn {
         // SAFETY: one valid pollfd for the duration of the call.
         let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
         if ready > 0 {
-            let _ = guard.read();
+            if pfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                drop(guard);
+                self.mark_dead();
+                std::thread::sleep(timeout);
+                return false;
+            }
+            if guard.read().is_err() {
+                self.mark_dead();
+                std::thread::sleep(timeout);
+                return false;
+            }
+            let _ = self.queue.dispatch_pending(&mut self.state);
+            return true;
         }
         let _ = self.queue.dispatch_pending(&mut self.state);
+        false
     }
 
     fn window(&self, (backend, w): &(Backend, Win)) -> Window {
         Window {
+            id: w.id.clone(),
             title: w.title.clone(),
             app_id: w.app_id.clone(),
+            app_name: None,
             pid: w.pid,
             backend: *backend,
             active: w.active,
+            geometry: w.geometry,
+            workspace: w.workspace.clone(),
+            monitor: w.monitor.clone(),
+            fullscreen: w.fullscreen,
+            maximized: w.maximized,
+            minimized: w.minimized,
         }
     }
 
     pub fn active(&self) -> Option<Window> {
+        if self.dead {
+            return None;
+        }
         self.state.windows.values().find(|(_, w)| w.active).map(|entry| self.window(entry))
     }
 
     pub fn list(&self) -> Vec<Window> {
+        if self.dead {
+            return Vec::new();
+        }
         self.state.windows.values().map(|entry| self.window(entry)).collect()
     }
 }
@@ -189,6 +254,24 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
             && state.wlr.is_none()
         {
             state.wlr = Some(registry.bind(name, version.min(WLR_MAX), qh, ()));
+        } else if interface == wl_output::WlOutput::interface().name && version >= 4 {
+            let output: wl_output::WlOutput = registry.bind(name, 4, qh, ());
+            state.outputs.entry(output.id()).or_default();
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for State {
+    fn event(
+        state: &mut Self,
+        output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            state.outputs.insert(output.id(), name);
         }
     }
 }
@@ -205,8 +288,9 @@ impl Dispatch<org_kde_plasma_window_management::OrgKdePlasmaWindowManagement, ()
         qh: &QueueHandle<Self>,
     ) {
         if let org_kde_plasma_window_management::Event::WindowWithUuid { uuid, .. } = event {
-            let window = manager.get_window_by_uuid(uuid, qh, ());
-            state.windows.insert(window.id(), (Backend::Kde, Win::default()));
+            let window = manager.get_window_by_uuid(uuid.clone(), qh, ());
+            let win = Win { id: Some(uuid), ..Default::default() };
+            state.windows.insert(window.id(), (Backend::Kde, win));
         }
     }
 }
@@ -235,8 +319,21 @@ impl Dispatch<org_kde_plasma_window::OrgKdePlasmaWindow, ()> for State {
             Event::TitleChanged { title } => win.title = title,
             Event::AppIdChanged { app_id } => win.app_id = app_id,
             Event::PidChanged { pid } => win.pid = Some(pid),
+            Event::Geometry { x, y, width, height } => {
+                win.geometry = Some(Geometry { x, y, width, height });
+            }
+            Event::VirtualDesktopEntered { id } => win.workspace = Some(id),
+            Event::VirtualDesktopLeft { is: id } => {
+                if win.workspace.as_deref() == Some(id.as_str()) {
+                    win.workspace = None;
+                }
+            }
             Event::StateChanged { flags } => {
-                win.active = flags & (org_kde_plasma_window_management::State::Active as u32) != 0
+                use org_kde_plasma_window_management::State as KState;
+                win.active = flags & (KState::Active as u32) != 0;
+                win.fullscreen = flags & (KState::Fullscreen as u32) != 0;
+                win.maximized = flags & (KState::Maximized as u32) != 0;
+                win.minimized = flags & (KState::Minimized as u32) != 0;
             }
             _ => {}
         }
@@ -256,7 +353,8 @@ impl Dispatch<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, ()
     ) {
         match event {
             zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } => {
-                state.windows.insert(toplevel.id(), (Backend::Wlr, Win::default()));
+                let win = Win { id: Some(format!("wlr:{}", toplevel.id().protocol_id())), ..Default::default() };
+                state.windows.insert(toplevel.id(), (Backend::Wlr, win));
             }
             zwlr_foreign_toplevel_manager_v1::Event::Finished => state.wlr = None,
             _ => {}
@@ -289,9 +387,23 @@ impl Dispatch<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, ()> 
         match event {
             Event::Title { title } => win.title = title,
             Event::AppId { app_id } => win.app_id = app_id,
+            Event::OutputEnter { output } => {
+                if let Some(name) = state.outputs.get(&output.id())
+                    && !name.is_empty()
+                {
+                    win.monitor = Some(name.clone());
+                }
+            }
             Event::State { state } => {
-                let activated = zwlr_foreign_toplevel_handle_v1::State::Activated as u32;
-                win.active = state.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == activated);
+                use zwlr_foreign_toplevel_handle_v1::State as WState;
+                let has = |flag: WState| {
+                    let f = flag as u32;
+                    state.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes(*c) == f)
+                };
+                win.active = has(WState::Activated);
+                win.fullscreen = has(WState::Fullscreen);
+                win.maximized = has(WState::Maximized);
+                win.minimized = has(WState::Minimized);
             }
             _ => {}
         }

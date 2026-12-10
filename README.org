@@ -36,6 +36,19 @@ kitty: ~/src/wininfo [nvim in /home/me/src/wininfo]
 For foreground processes, wininfo reads =/proc= on Linux, =sysctl= on
 the BSDs, =libproc= on macOS, and the process list on Windows.
 
+* Comparison on Wayland
+
+| Tool        | KDE Wayland | wlroots Wayland | GNOME Wayland       | X11 / macOS / Windows | Terminal child process |
+|-------------+-------------+-----------------+---------------------+-----------------------+------------------------|
+| wininfo     | yes         | yes             | yes (extension)     | yes / yes / yes       | yes                    |
+| get-windows | no          | no              | no                  | yes / yes / yes       | no                     |
+| PyWinCtl    | no          | no              | limited (unsafe)    | yes / yes / yes       | no                     |
+| xdotool     | no          | no              | no                  | yes / no / no         | no                     |
+
+=get-windows= and =xdotool= rely on X11 on Linux, and =PyWinCtl= has
+only limited experimental Wayland support (requiring GNOME unsafe mode
+or XWayland).
+
 * Install
 
 #+begin_src sh
@@ -44,8 +57,10 @@ cargo add wininfo             # Rust library
 pip install pywininfo         # Python module
 #+end_src
 
-On Linux and the BSDs, building from source requires =libwayland-client=
-(via =pkg-config=). See [[*Build][Build]] for the C library and JavaScript addon.
+On Linux and the BSDs, no C libraries are required to build:
+=libwayland-client= is loaded at runtime via =dlopen= when present, and
+D-Bus and X11 are implemented in Rust. See [[*Build][Build]] for the C
+library and JavaScript addon.
 
 * Command
 
@@ -73,7 +88,7 @@ Without =-f=, wininfo prints one JSON object per line:
 #+begin_src json
 {"backend": "kde", "active": true, "title": "Inbox - Gmail - Mozilla Firefox",
  "app_id": "org.mozilla.firefox", "pid": 7120,
- "foreground": {"pid": 7120, "name": "firefox", "command": "/usr/lib64/firefox/firefox", "cwd": "/home/me"}}
+ "foreground": {"pid": 7120, "name": "firefox", "command": ["/usr/lib64/firefox/firefox"], "cwd": "/home/me"}}
 #+end_src
 
 Examples:
@@ -190,9 +205,9 @@ cargo build --release                              # target/release/wininfo
 python3 tools/install_capi.py --prefix ~/.local    # libwininfo.so, .a, wininfo.h, wininfo.pc
 #+end_src
 
-On Linux and the BSDs, building requires =libwayland-client= (via
-=pkg-config=). D-Bus and X11 have no C dependencies: both are
-implemented in Rust.
+On Linux and the BSDs, no C libraries are required to build:
+=libwayland-client= is loaded at runtime via =dlopen= when present, and
+D-Bus and X11 are implemented in Rust.
 
 * Tests
 

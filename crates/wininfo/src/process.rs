@@ -114,8 +114,9 @@ mod imp {
         let command = fs::read(format!("/proc/{pid}/cmdline"))
             .map(|raw| super::split_nul(&raw))
             .unwrap_or_default();
+        let exe = fs::read_link(format!("/proc/{pid}/exe")).ok();
         let cwd = fs::read_link(format!("/proc/{pid}/cwd")).ok();
-        Some(Process { pid, name, command, cwd })
+        Some(Process { pid, name, command, exe, cwd })
     }
 }
 

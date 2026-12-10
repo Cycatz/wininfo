@@ -5,16 +5,30 @@ Backend = Literal["kde", "wlr", "gnome", "x11", "macos", "windows"]
 
 __version__: str
 
+class Geometry:
+    x: int
+    y: int
+    width: int
+    height: int
+
 class Window:
     """A window, as one backend sees it."""
+    id: Optional[str]
     title: str
     """"" when unknown. On macOS, needs the Screen Recording permission."""
     app_id: str
     """The Wayland app id, X11 / GNOME WM class, macOS bundle id, or Windows program name."""
+    app_name: Optional[str]
     pid: Optional[int]
     """None when the backend gives none (wlroots)."""
     backend: Backend
     active: bool
+    geometry: Optional[Geometry]
+    workspace: Optional[str]
+    monitor: Optional[str]
+    fullscreen: bool
+    maximized: bool
+    minimized: bool
     def foreground(self) -> Optional[Process]:
         """The program in front for this window's pid; see `foreground()`."""
 
@@ -23,6 +37,7 @@ class Process:
     name: str
     """Short name, e.g. "nvim"."""
     command: list[str]
+    exe: Optional[str]
     cwd: Optional[str]
 
 class Watch(Iterator[Window]):

@@ -5,13 +5,18 @@
 //! that interface). Works on both KDE Plasma 5 and Plasma 6 without writing any
 //! `.desktop` file.
 
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::Deserialize;
 use zbus::blocking::Connection;
 
-use crate::{Backend, Window};
+use crate::{Backend, Geometry, Window};
 
 const KWIN_DEST: &str = "org.kde.KWin";
 const SCRIPTING_PATH: &str = "/Scripting";
@@ -73,8 +78,13 @@ impl KwinDbus {
         let dest = bus.unique_name()?.as_str().to_owned();
 
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let plugin = format!("wininfo_{}_{}", std::process::id(), id);
-        let script_path = std::env::temp_dir().join(format!("{plugin}.js"));
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let plugin = format!("wininfo_{}_{}_{}", std::process::id(), id, nanos);
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let script_path = dir.join(format!("{plugin}.js"));
 
         let script = format!(
             "(function() {{\n\
@@ -84,18 +94,33 @@ impl KwinDbus {
              for (var i = 0; i < list.length; i++) {{\n\
                var w = list[i];\n\
                if (!w || w.desktopWindow || w.dock) continue;\n\
+               var g = w.frameGeometry;\n\
+               var ws = (w.desktops && w.desktops.length > 0 && w.desktops[0].name) ? String(w.desktops[0].name) : (w.desktop > 0 ? String(w.desktop) : null);\n\
+               var mon = (w.output && w.output.name) ? String(w.output.name) : null;\n\
                out.push({{\n\
+                 id: w.internalId ? String(w.internalId) : null,\n\
                  title: String(w.caption || \"\"),\n\
                  app_id: String(w.desktopFileName || w.resourceClass || \"\"),\n\
                  pid: w.pid || 0,\n\
-                 active: w === active\n\
+                 active: w === active,\n\
+                 x: g ? Math.round(g.x) : null,\n\
+                 y: g ? Math.round(g.y) : null,\n\
+                 width: g ? Math.round(g.width) : null,\n\
+                 height: g ? Math.round(g.height) : null,\n\
+                 workspace: ws,\n\
+                 monitor: mon,\n\
+                 fullscreen: Boolean(w.fullScreen),\n\
+                 maximized: Boolean(w.maximized),\n\
+                 minimized: Boolean(w.minimized)\n\
                }});\n\
              }}\n\
              callDBus({dest:?}, {REPLY_PATH:?}, {REPLY_IFACE:?}, \"Report\", JSON.stringify(out));\n\
              }})();\n"
         );
 
-        std::fs::write(&script_path, script).ok()?;
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&script_path).ok()?;
+        file.write_all(script.as_bytes()).ok()?;
+        drop(file);
         let path_str = script_path.to_str()?;
 
         let (tx, rx) = mpsc::channel();
@@ -131,102 +156,66 @@ impl KwinDbus {
     }
 }
 
+#[derive(Deserialize)]
+struct KwinWindow {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    app_id: String,
+    #[serde(default)]
+    pid: i64,
+    #[serde(default)]
+    active: bool,
+    #[serde(default)]
+    x: Option<i32>,
+    #[serde(default)]
+    y: Option<i32>,
+    #[serde(default)]
+    width: Option<i32>,
+    #[serde(default)]
+    height: Option<i32>,
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    monitor: Option<String>,
+    #[serde(default)]
+    fullscreen: bool,
+    #[serde(default)]
+    maximized: bool,
+    #[serde(default)]
+    minimized: bool,
+}
+
 fn parse_list(json: &str) -> Vec<Window> {
-    objects(json).into_iter().filter_map(parse_object).collect()
-}
-
-/// Splits a JSON array of flat `{...}` objects while ignoring braces inside strings.
-fn objects(list: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = list.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'{' {
-            let start = i;
-            let mut in_str = false;
-            let mut escape = false;
-            i += 1;
-            while i < bytes.len() {
-                let b = bytes[i];
-                if in_str {
-                    if escape {
-                        escape = false;
-                    } else if b == b'\\' {
-                        escape = true;
-                    } else if b == b'"' {
-                        in_str = false;
-                    }
-                } else if b == b'"' {
-                    in_str = true;
-                } else if b == b'}' {
-                    out.push(&list[start..=i]);
-                    break;
+    serde_json::from_str::<Vec<KwinWindow>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| {
+            let geometry = match (w.x, w.y, w.width, w.height) {
+                (Some(x), Some(y), Some(width), Some(height)) if width >= 0 && height >= 0 => {
+                    Some(Geometry { x, y, width: width as u32, height: height as u32 })
                 }
-                i += 1;
+                _ => None,
+            };
+            Window {
+                id: w.id.filter(|s| !s.is_empty()),
+                title: w.title,
+                app_id: w.app_id,
+                app_name: None,
+                pid: (w.pid > 0).then_some(w.pid as u32),
+                backend: Backend::Kde,
+                active: w.active,
+                geometry,
+                workspace: w.workspace.filter(|s| !s.is_empty()),
+                monitor: w.monitor.filter(|s| !s.is_empty()),
+                fullscreen: w.fullscreen,
+                maximized: w.maximized,
+                minimized: w.minimized,
             }
-        }
-        i += 1;
-    }
-    out
-}
-
-fn parse_object(json: &str) -> Option<Window> {
-    Some(Window {
-        title: json_string(json, "title").unwrap_or_default(),
-        app_id: json_string(json, "app_id").unwrap_or_default(),
-        pid: json_number(json, "pid").filter(|&p| p > 0).map(|p| p as u32),
-        backend: Backend::Kde,
-        active: value_start(json, "active").is_some_and(|v| v.starts_with("true")),
-    })
-}
-
-fn value_start<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let quoted = format!("\"{key}\"");
-    let at = json.find(&quoted)? + quoted.len();
-    Some(json[at..].trim_start_matches([' ', ':']))
-}
-
-fn json_number(json: &str, key: &str) -> Option<i64> {
-    let v = value_start(json, key)?;
-    let end = v.find(|c: char| !(c == '-' || c.is_ascii_digit())).unwrap_or(v.len());
-    v[..end].parse().ok()
-}
-
-fn json_string(json: &str, key: &str) -> Option<String> {
-    let v = value_start(json, key)?.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = v.chars();
-    let mut pending_high: Option<u32> = None;
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    let hex: String = chars.by_ref().take(4).collect();
-                    let unit = u32::from_str_radix(&hex, 16).ok()?;
-                    if (0xD800..0xDC00).contains(&unit) {
-                        pending_high = Some(unit);
-                        continue;
-                    }
-                    let code = match pending_high.take() {
-                        Some(high) if (0xDC00..0xE000).contains(&unit) => {
-                            0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00)
-                        }
-                        _ => unit,
-                    };
-                    out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
-                }
-                other => out.push(other),
-            },
-            c => out.push(c),
-        }
-    }
-    None
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -244,5 +233,20 @@ mod tests {
         assert!(wins[0].active);
         assert_eq!(wins[1].pid, None);
         assert!(!wins[1].active);
+    }
+
+    #[test]
+    fn fuzz_malformed_kwin_json_never_panics() {
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        let alphabet = b"{}[]\":,0123456789-truefalsenull\\ \"title\"\"app_id\"\"pid\"\"active\"";
+        for _ in 0..250 {
+            let len = (state % 96) as usize;
+            let mut s = String::with_capacity(len);
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                s.push(alphabet[(state >> 32) as usize % alphabet.len()] as char);
+            }
+            let _ = parse_list(&s);
+        }
     }
 }

@@ -6,20 +6,63 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use wininfo_core as core;
 
+/// Window position and size in desktop coordinates.
+#[pyclass(frozen, module = "wininfo", eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Geometry {
+    #[pyo3(get)]
+    x: i32,
+    #[pyo3(get)]
+    y: i32,
+    #[pyo3(get)]
+    width: u32,
+    #[pyo3(get)]
+    height: u32,
+}
+
+#[pymethods]
+impl Geometry {
+    fn __repr__(&self) -> String {
+        format!("Geometry(x={}, y={}, width={}, height={})", self.x, self.y, self.width, self.height)
+    }
+}
+
+impl From<core::Geometry> for Geometry {
+    fn from(g: core::Geometry) -> Self {
+        Geometry { x: g.x, y: g.y, width: g.width, height: g.height }
+    }
+}
+
 /// A window, as one backend sees it.
 #[pyclass(frozen, module = "wininfo", eq)]
 #[derive(Clone, PartialEq)]
 struct Window {
     #[pyo3(get)]
+    id: Option<String>,
+    #[pyo3(get)]
     title: String,
     #[pyo3(get)]
     app_id: String,
+    #[pyo3(get)]
+    app_name: Option<String>,
     #[pyo3(get)]
     pid: Option<u32>,
     #[pyo3(get)]
     backend: &'static str,
     #[pyo3(get)]
     active: bool,
+    #[pyo3(get)]
+    geometry: Option<Geometry>,
+    #[pyo3(get)]
+    workspace: Option<String>,
+    #[pyo3(get)]
+    monitor: Option<String>,
+    #[pyo3(get)]
+    fullscreen: bool,
+    #[pyo3(get)]
+    maximized: bool,
+    #[pyo3(get)]
+    minimized: bool,
 }
 
 #[pymethods]
@@ -36,18 +79,33 @@ impl Window {
     }
 
     /// The program in front for this window's pid; see `foreground()`.
-    fn foreground(&self) -> Option<Process> {
-        self.pid.and_then(core::foreground).map(Process::from)
+    fn foreground(&self, py: Python<'_>) -> Option<Process> {
+        let pid = self.pid?;
+        py.detach(|| core::foreground(pid)).map(Process::from)
     }
 }
 
 impl From<core::Window> for Window {
     fn from(w: core::Window) -> Self {
-        Window { title: w.title, app_id: w.app_id, pid: w.pid, backend: w.backend.name(), active: w.active }
+        Window {
+            id: w.id,
+            title: w.title,
+            app_id: w.app_id,
+            app_name: w.app_name,
+            pid: w.pid,
+            backend: w.backend.name(),
+            active: w.active,
+            geometry: w.geometry.map(Geometry::from),
+            workspace: w.workspace,
+            monitor: w.monitor,
+            fullscreen: w.fullscreen,
+            maximized: w.maximized,
+            minimized: w.minimized,
+        }
     }
 }
 
-/// A process: its name, command line, and working folder.
+/// A process: its name, command line, executable path, and working folder.
 #[pyclass(frozen, module = "wininfo", eq)]
 #[derive(Clone, PartialEq)]
 struct Process {
@@ -57,6 +115,8 @@ struct Process {
     name: String,
     #[pyo3(get)]
     command: Vec<String>,
+    #[pyo3(get)]
+    exe: Option<String>,
     #[pyo3(get)]
     cwd: Option<String>,
 }
@@ -80,6 +140,7 @@ impl From<core::Process> for Process {
             pid: p.pid,
             name: p.name,
             command: p.command,
+            exe: p.exe.map(|e| e.to_string_lossy().into_owned()),
             cwd: p.cwd.map(|c| c.to_string_lossy().into_owned()),
         }
     }
@@ -122,13 +183,15 @@ impl Wininfo {
     }
 
     /// The active window, or None if no backend knows it.
-    fn active(&mut self) -> Option<Window> {
-        self.inner.active().map(Window::from)
+    fn active(&mut self, py: Python<'_>) -> Option<Window> {
+        let inner = &mut self.inner;
+        py.detach(|| inner.active()).map(Window::from)
     }
 
     /// Every window the first working backend knows, or None.
-    fn list(&mut self) -> Option<Vec<Window>> {
-        self.inner.list().map(|l| l.into_iter().map(Window::from).collect())
+    fn list(&mut self, py: Python<'_>) -> Option<Vec<Window>> {
+        let inner = &mut self.inner;
+        py.detach(|| inner.list()).map(|l| l.into_iter().map(Window::from).collect())
     }
 
     /// The backends that answered so far, e.g. ["kde"].
@@ -165,20 +228,27 @@ impl Watch {
         // Short waits, so Ctrl+C is noticed quickly.
         let step = self.interval.min(Duration::from_millis(200));
         let mut waited = Duration::ZERO;
+        let mut check_now = true;
         let mut wi = self.wi.borrow_mut(py);
         loop {
             py.check_signals()?;
-            if waited.is_zero() || waited >= self.interval {
+            if check_now || waited >= self.interval {
+                check_now = false;
                 waited = Duration::ZERO;
-                if let Some(now) = wi.inner.active()
+                let inner = &mut wi.inner;
+                if let Some(now) = py.detach(|| inner.active())
                     && self.last.as_ref() != Some(&now)
                 {
                     self.last = Some(now.clone());
                     return Ok(now.into());
                 }
             }
-            wi.inner.wait(step);
-            waited += step;
+            let inner = &mut wi.inner;
+            if py.detach(|| inner.wait(step)) {
+                check_now = true;
+            } else {
+                waited += step;
+            }
         }
     }
 }
@@ -186,25 +256,26 @@ impl Watch {
 /// The active window, with a fresh connection each call. For repeated
 /// calls, keep a `Wininfo()` instead.
 #[pyfunction]
-fn active() -> Option<Window> {
-    core::Wininfo::new().active().map(Window::from)
+fn active(py: Python<'_>) -> Option<Window> {
+    py.detach(|| core::Wininfo::new().active()).map(Window::from)
 }
 
 /// The process in front for a window's pid: for a terminal, the program
 /// running in it, such as nvim. For any other pid, that process.
 #[pyfunction]
-fn foreground(pid: u32) -> Option<Process> {
-    core::foreground(pid).map(Process::from)
+fn foreground(py: Python<'_>, pid: u32) -> Option<Process> {
+    py.detach(|| core::foreground(pid)).map(Process::from)
 }
 
 /// The facts for exactly this pid.
 #[pyfunction]
-fn process(pid: u32) -> Option<Process> {
-    core::process(pid).map(Process::from)
+fn process(py: Python<'_>, pid: u32) -> Option<Process> {
+    py.detach(|| core::process(pid)).map(Process::from)
 }
 
 #[pymodule]
 fn _wininfo(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Geometry>()?;
     m.add_class::<Window>()?;
     m.add_class::<Process>()?;
     m.add_class::<Wininfo>()?;

@@ -5,16 +5,16 @@
 
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, WS_EX_TOOLWINDOW,
 };
 
-use crate::{Backend, Backends, Window};
+use crate::{Backend, Backends, Geometry, Window};
 
 pub(crate) struct Platform {
     enabled: bool,
@@ -55,8 +55,9 @@ impl Platform {
         Some(handles.into_iter().map(|h| describe(h, h == front)).collect())
     }
 
-    pub fn wait(&mut self, interval: Duration) {
+    pub fn wait(&mut self, interval: Duration) -> bool {
         std::thread::sleep(interval);
+        false
     }
 
     pub fn seen(&self) -> Vec<Backend> {
@@ -113,11 +114,31 @@ fn describe(hwnd: HWND, active: bool) -> Window {
     let mut pid = 0u32;
     // SAFETY: hwnd is a window handle; pid is written.
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: hwnd is a window handle; rect is written.
+    let geometry = (unsafe { GetWindowRect(hwnd, &mut rect) } != 0).then(|| Geometry {
+        x: rect.left,
+        y: rect.top,
+        width: (rect.right - rect.left).max(0) as u32,
+        height: (rect.bottom - rect.top).max(0) as u32,
+    });
+    // SAFETY: hwnd is a window handle.
+    let maximized = unsafe { IsZoomed(hwnd) } != 0;
+    let minimized = unsafe { IsIconic(hwnd) } != 0;
+    let app_id = program(pid).unwrap_or_default();
     Window {
+        id: Some(format!("0x{:x}", hwnd as usize)),
         title: title(hwnd),
-        app_id: program(pid).unwrap_or_default(),
+        app_name: (!app_id.is_empty()).then(|| app_id.clone()),
+        app_id,
         pid: (pid != 0).then_some(pid),
         backend: Backend::Windows,
         active,
+        geometry,
+        workspace: None,
+        monitor: None,
+        fullscreen: false,
+        maximized,
+        minimized,
     }
 }
