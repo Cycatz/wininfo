@@ -17,9 +17,10 @@ macOS, and Windows. Available as a Rust crate (`wininfo`), a CLI
   x11) starts a headless session and checks what wininfo reports. CI runs
   these and the BSD, macOS, and Windows jobs in `.github/workflows/ci.yml`.
 - Releases: pushing a `v*` tag triggers `.github/workflows/release.yml`
-  (PyPI `pywininfo`) and `.github/workflows/release-node.yml` (npm
-  `@cycatz/wininfo`). Publish `wininfo` then `wininfo-cli` to crates.io
-  with `cargo publish`.
+  (PyPI `pywininfo`), `.github/workflows/release-node.yml` (npm
+  `@cycatz/wininfo`), and `.github/workflows/release-crates.yml`
+  (crates.io `wininfo`, then `wininfo-cli`). All three use trusted
+  publishing, so no tokens are stored.
 
 ## Layout
 
