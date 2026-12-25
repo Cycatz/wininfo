@@ -147,6 +147,7 @@ fn describe(conn: &RustConnection, root: XWindow, atoms: &Atoms, window: XWindow
     Window {
         id: Some(format!("0x{window:x}")),
         title,
+        wm_class: (!app_id.is_empty()).then(|| app_id.clone()),
         app_id,
         app_name: None,
         pid,

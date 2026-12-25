@@ -80,10 +80,12 @@ struct GnomeWindow {
 impl GnomeWindow {
     fn into_window(self) -> Option<Window> {
         let title = self.title?;
+        let wm_class = self.wm_class.filter(|s| !s.is_empty());
         Some(Window {
             id: self.id.map(|i| i.to_string()),
             title,
-            app_id: self.wm_class.unwrap_or_default(),
+            app_id: wm_class.clone().unwrap_or_default(),
+            wm_class,
             app_name: None,
             pid: self.pid.filter(|&p| p > 0).map(|p| p as u32),
             backend: Backend::Gnome,

@@ -284,6 +284,7 @@ function send(gone, done) {{
       id: w.internalId ? String(w.internalId) : null,
       title: String(w.caption || ""),
       app_id: String(w.desktopFileName || w.resourceClass || ""),
+      wm_class: String(w.resourceClass || ""),
       pid: w.pid || 0,
       active: w === active,
       x: g ? Math.round(g.x) : null,
@@ -367,6 +368,8 @@ struct KwinWindow {
     #[serde(default)]
     app_id: String,
     #[serde(default)]
+    wm_class: String,
+    #[serde(default)]
     pid: i64,
     #[serde(default)]
     active: bool,
@@ -405,6 +408,7 @@ fn parse_list(json: &str) -> Vec<Window> {
                 id: w.id.filter(|s| !s.is_empty()),
                 title: w.title,
                 app_id: w.app_id,
+                wm_class: (!w.wm_class.is_empty()).then_some(w.wm_class),
                 app_name: None,
                 pid: (w.pid > 0).then_some(w.pid as u32),
                 backend: Backend::Kde,
@@ -426,13 +430,15 @@ mod tests {
 
     #[test]
     fn parses_windows_with_braces_in_title() {
-        let json = r#"[{"title":"{foo} \"bar\"","app_id":"kitty","pid":123,"active":true},{"title":"b","app_id":"firefox","pid":0,"active":false}]"#;
+        let json = r#"[{"title":"{foo} \"bar\"","app_id":"org.mozilla.firefox","wm_class":"firefox","pid":123,"active":true},{"title":"b","app_id":"firefox","pid":0,"active":false}]"#;
         let wins = parse_list(json);
         assert_eq!(wins.len(), 2);
         assert_eq!(wins[0].title, "{foo} \"bar\"");
-        assert_eq!(wins[0].app_id, "kitty");
+        assert_eq!(wins[0].app_id, "org.mozilla.firefox");
+        assert_eq!(wins[0].wm_class.as_deref(), Some("firefox"));
         assert_eq!(wins[0].pid, Some(123));
         assert!(wins[0].active);
+        assert_eq!(wins[1].wm_class, None);
         assert_eq!(wins[1].pid, None);
         assert!(!wins[1].active);
     }

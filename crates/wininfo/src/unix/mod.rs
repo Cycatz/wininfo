@@ -8,15 +8,21 @@ mod x11;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Backend, Backends, Window};
+
+/// Wait between failed Wayland reconnect attempts (e.g. during compositor restart).
+const WAYLAND_RETRY: Duration = Duration::from_secs(2);
 
 pub(crate) struct Unix {
     backends: Backends,
     /// The caller chose the backends: skip the session checks.
     explicit: bool,
+    /// Whether this instance manages its own Wayland connection.
+    connect: bool,
     waylands: Vec<wayland::WaylandConn>,
+    wayland_retry_at: Option<Instant>,
     kwin_dbus: kwin_dbus::KwinDbus,
     gnome: gnome::Gnome,
     x11: x11::X11,
@@ -50,24 +56,49 @@ impl Unix {
         let mut unix = Unix {
             backends,
             explicit,
+            connect,
             waylands: Vec::new(),
+            wayland_retry_at: None,
             kwin_dbus: kwin_dbus::KwinDbus::default(),
             gnome: gnome::Gnome::default(),
             x11: x11::X11::default(),
             seen: Vec::new(),
             app_names: HashMap::new(),
         };
-        let wants_wayland = backends.contains(Backend::Kde) || backends.contains(Backend::Wlr);
-        if connect
-            && wants_wayland
-            && (env_has("WAYLAND_DISPLAY") || env_has("WAYLAND_SOCKET"))
-            && let Some(conn) = wayland::WaylandConn::connect(backends)
-        {
-            unix.waylands.push(conn);
-        }
+        unix.reconnect_wayland();
         unix
     }
 
+    fn wants_wayland(&self) -> bool {
+        self.connect && (self.backends.contains(Backend::Kde) || self.backends.contains(Backend::Wlr))
+    }
+
+    fn reconnect_wayland(&mut self) {
+        if !self.wants_wayland() {
+            return;
+        }
+        self.waylands.retain(|w| !(w.owned() && w.is_dead()));
+        if self.waylands.iter().any(|w| w.owned()) {
+            return;
+        }
+        if !(env_has("WAYLAND_DISPLAY") || env_has("WAYLAND_SOCKET")) {
+            return;
+        }
+        if self.wayland_retry_at.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        match wayland::WaylandConn::connect(self.backends) {
+            Some(conn) => {
+                self.waylands.push(conn);
+                self.wayland_retry_at = None;
+            }
+            None => {
+                self.wayland_retry_at = Some(Instant::now() + WAYLAND_RETRY);
+            }
+        }
+    }
+
+    #[cfg(feature = "host-wayland")]
     pub unsafe fn attach_wayland(&mut self, display: *mut std::ffi::c_void) -> bool {
         match unsafe { wayland::WaylandConn::from_host(display, self.backends) } {
             Some(conn) => {
@@ -78,6 +109,7 @@ impl Unix {
         }
     }
 
+    #[cfg(feature = "host-wayland")]
     pub fn detach_wayland(&mut self, display: *mut std::ffi::c_void) {
         self.waylands.retain(|w| w.display_ptr() != display);
     }
@@ -134,6 +166,7 @@ impl Unix {
         for w in &mut self.waylands {
             w.refresh();
         }
+        self.reconnect_wayland();
         let mut found = self
             .waylands
             .iter()
@@ -152,6 +185,7 @@ impl Unix {
         for w in &mut self.waylands {
             w.refresh();
         }
+        self.reconnect_wayland();
         let mut found = if self.has_wayland_backend() {
             Some(self.waylands.iter().flat_map(|w| w.list()).collect())
         } else if self.use_kwin_dbus() {
@@ -175,6 +209,7 @@ impl Unix {
     }
 
     pub fn wait(&mut self, interval: Duration) -> bool {
+        self.reconnect_wayland();
         if let Some(w) = self.waylands.iter_mut().find(|w| w.owned() && w.has_backend()) {
             w.wait(interval)
         } else if self.use_kwin_dbus() {
@@ -231,4 +266,39 @@ fn lookup_desktop_name(app_id: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use wayland_client::Connection;
+
+    use super::*;
+
+    #[test]
+    fn reconnect_drops_dead_owned_wayland_connection() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let conn = Connection::from_socket(client).unwrap();
+        let mut wl = wayland::WaylandConn::from_socket_for_test(conn, Backends::ALL);
+        drop(server);
+        wl.refresh();
+        assert!(wl.is_dead());
+
+        let mut unix = Unix {
+            backends: Backends::ALL,
+            explicit: false,
+            connect: true,
+            waylands: vec![wl],
+            // Prevent attempting a real socket connection during this unit test.
+            wayland_retry_at: Some(Instant::now() + Duration::from_secs(60)),
+            kwin_dbus: kwin_dbus::KwinDbus::default(),
+            gnome: gnome::Gnome::default(),
+            x11: x11::X11::default(),
+            seen: Vec::new(),
+            app_names: HashMap::new(),
+        };
+        unix.reconnect_wayland();
+        assert!(unix.waylands.is_empty(), "dead owned connection should be removed");
+    }
 }

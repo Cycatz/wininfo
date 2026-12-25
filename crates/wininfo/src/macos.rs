@@ -119,6 +119,7 @@ impl Platform {
                 id,
                 title,
                 app_id,
+                wm_class: None,
                 app_name,
                 pid: Some(pid),
                 backend: Backend::Macos,
@@ -149,6 +150,7 @@ impl Platform {
                     Window {
                         id: e.id,
                         app_id: Self::app_id(e.pid, &e.owner),
+                        wm_class: None,
                         app_name: (!e.owner.is_empty()).then_some(e.owner),
                         title: e.title,
                         pid: Some(e.pid),

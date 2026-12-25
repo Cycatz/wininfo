@@ -6,7 +6,9 @@ use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::time::Duration;
 
-use wayland_backend::client::{Backend as WlBackend, ObjectId, WaylandError};
+#[cfg(feature = "host-wayland")]
+use wayland_backend::client::Backend as WlBackend;
+use wayland_backend::client::{ObjectId, WaylandError};
 use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child};
 use wayland_protocols_plasma::plasma_window_management::client::{
@@ -70,6 +72,7 @@ impl WaylandConn {
         Some(w)
     }
 
+    #[cfg(feature = "host-wayland")]
     pub unsafe fn from_host(display: *mut std::ffi::c_void, backends: Backends) -> Option<WaylandConn> {
         if display.is_null() {
             return None;
@@ -93,12 +96,22 @@ impl WaylandConn {
         }
     }
 
+    #[cfg(feature = "host-wayland")]
     pub fn display_ptr(&self) -> *mut std::ffi::c_void {
         self.conn.backend().display_ptr().cast()
     }
 
     pub fn owned(&self) -> bool {
         self.owned
+    }
+
+    #[cfg(test)]
+    pub fn from_socket_for_test(conn: Connection, backends: Backends) -> WaylandConn {
+        WaylandConn::setup(conn, backends, true)
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.dead
     }
 
     fn mark_dead(&mut self) {
@@ -193,6 +206,7 @@ impl WaylandConn {
             id: w.id.clone(),
             title: w.title.clone(),
             app_id: w.app_id.clone(),
+            wm_class: None,
             app_name: None,
             pid: w.pid,
             backend: *backend,
@@ -425,5 +439,24 @@ impl Dispatch<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, ()> 
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use super::*;
+
+    #[test]
+    fn closed_socket_marks_connection_dead_on_refresh() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let conn = Connection::from_socket(client).unwrap();
+        let mut wl = WaylandConn::setup(conn, Backends::ALL, true);
+        assert!(!wl.is_dead());
+        drop(server);
+        wl.refresh();
+        assert!(wl.is_dead());
+        assert!(wl.active().is_none());
     }
 }

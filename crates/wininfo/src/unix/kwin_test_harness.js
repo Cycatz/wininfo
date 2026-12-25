@@ -74,9 +74,16 @@ function check(name, ok, detail) {
   check("once: one report", r.length === 1, r.length);
   check("once: both windows, the first active", r[0].length === 2 && r[0][0].active && !r[0][1].active, r[0]);
   const w = r[0][0];
-  check("once: every field", w.id === "a" && w.title === "Alpha" && w.app_id === "app.a" && w.pid === 100 &&
+  check("once: every field", w.id === "a" && w.title === "Alpha" && w.app_id === "app.a" && w.wm_class === "app.a" && w.pid === 100 &&
     w.x === 0 && w.width === 800 && w.workspace === "Desktop 1" && w.monitor === "HDMI-A-1" &&
     w.fullscreen === false && w.maximized === false && w.minimized === false, w);
+  a.desktopFileName = "org.example.a";
+  a.resourceClass = "AppA";
+  run(SCRIPT_ONCE, k);
+  const w2 = k.last()[0];
+  check("once: desktopFileName vs resourceClass", w2.app_id === "org.example.a" && w2.wm_class === "AppA", w2);
+  a.desktopFileName = "";
+  a.resourceClass = "app.a";
   check("once: no answer callback", k.calls[0].cb === null);
   check("once: attaches no handlers", a.captionChanged.count() === 0 && k.ws.windowActivated.count() === 0);
 }

@@ -131,6 +131,9 @@ pub struct Window {
     pub title: String,
     /// The Wayland app id, or the X11 / GNOME WM class.
     pub app_id: String,
+    /// The window class (e.g. KWin resourceClass, X11 / GNOME WM_CLASS),
+    /// when reported by the backend.
+    pub wm_class: Option<String>,
     /// Friendly display name (e.g. from `.desktop` Name or macOS localizedName).
     pub app_name: Option<String>,
     /// None when the backend gives none (wlroots).
@@ -225,13 +228,13 @@ impl Wininfo {
     /// # Safety
     /// `display` must be a valid `wl_display *` that outlives this
     /// attachment: call `detach_wayland` before disconnecting it.
-    #[cfg(free_unix)]
+    #[cfg(all(free_unix, feature = "host-wayland"))]
     pub unsafe fn attach_wayland(&mut self, display: *mut std::ffi::c_void) -> bool {
         unsafe { self.inner.attach_wayland(display) }
     }
 
     /// Forgets a host connection added with `attach_wayland`.
-    #[cfg(free_unix)]
+    #[cfg(all(free_unix, feature = "host-wayland"))]
     pub fn detach_wayland(&mut self, display: *mut std::ffi::c_void) {
         self.inner.detach_wayland(display)
     }
@@ -327,6 +330,7 @@ mod tests {
             id: Some("1".to_string()),
             title: title.to_string(),
             app_id: app_id.to_string(),
+            wm_class: None,
             app_name: None,
             pid: Some(42),
             backend: Backend::Kde,

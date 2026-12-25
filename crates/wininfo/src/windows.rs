@@ -131,6 +131,7 @@ fn describe(hwnd: HWND, active: bool) -> Window {
         title: title(hwnd),
         app_name: (!app_id.is_empty()).then(|| app_id.clone()),
         app_id,
+        wm_class: None,
         pid: (pid != 0).then_some(pid),
         backend: Backend::Windows,
         active,
