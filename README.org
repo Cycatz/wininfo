@@ -76,6 +76,11 @@ X11, so under Wayland they see only XWayland windows; =PyWinCtl= calls
 its Wayland support unreliable. On KDE, =kdotool= is a Wayland-native
 alternative for scripting.
 
+* Used by
+
+- [[https://github.com/espanso/espanso][espanso]], a cross-platform text expander, uses the Rust crate to find
+  the active window on Wayland ([[https://github.com/espanso/espanso/pull/2938][#2938]]).
+
 * Install
 
 #+begin_src sh
